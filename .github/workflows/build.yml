@@ -2045,4 +2045,1007 @@ jobs:
                     bc: (s.online ? cGe : cRe).withOpacity(0.5),
                     c: Row(children: [
                       Icon(Icons.circle, color: s.online ? cGe : cRe, size: 8),
-                      const SizedBox(
+                      const SizedBox(width: 4),
+                      Text(s.online ? 'متصل · تحويل تلقائي 100%' : 'غير متصل · آخر سعر محفوظ', style: TextStyle(fontSize: 10, color: s.online ? cGe : cRe, fontWeight: FontWeight.bold)),
+                    ]),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                Glass(
+                  c: Column(children: [
+                    Row(children: [
+                      const Text('من', style: TextStyle(color: cGr, fontSize: 12)),
+                      const Spacer(),
+                      DropdownButton<String>(
+                        value: from,
+                        dropdownColor: cdBg,
+                        items: codes.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)))).toList(),
+                        onChanged: (v) => setState(() => from = v!),
+                      ),
+                    ]),
+                    TextField(
+                      controller: c,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {}),
+                      textAlign: TextAlign.left,
+                      style: const TextStyle(fontSize: 38, fontWeight: FontWeight.bold),
+                      decoration: const InputDecoration(border: InputBorder.none),
+                    ),
+                    if (from == 'SYP')
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text('= ${(amt * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
+                      ),
+                    const SizedBox(height: 8),
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [50, 100, 500, 1000].map((v) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: GestureDetector(
+                          onTap: () => setState(() => c.text = '$v'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(color: const Color(0xFF08122B), borderRadius: BorderRadius.circular(14), border: Border.all(color: cBrd)),
+                            child: Text('$v', style: const TextStyle(fontSize: 12)),
+                          ),
+                        ),
+                      );
+                    }).toList()),
+                  ]),
+                ),
+                const SizedBox(height: 8),
+                Center(
+                  child: GestureDetector(
+                    onTap: () => setState(() {
+                      final t = from;
+                      from = to;
+                      to = t;
+                    }),
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: const BoxDecoration(color: cCy, shape: BoxShape.circle),
+                      child: const Icon(Icons.swap_vert, color: Colors.black, size: 26),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Glass(
+                  bc: cCy.withOpacity(0.4),
+                  c: Column(children: [
+                    Row(children: [
+                      const Text('إلى', style: TextStyle(color: cGr, fontSize: 12)),
+                      const Spacer(),
+                      DropdownButton<String>(
+                        value: to,
+                        dropdownColor: cdBg,
+                        items: codes.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)))).toList(),
+                        onChanged: (v) => setState(() => to = v!),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Text(res.toStringAsFixed(res < 10 ? 3 : 2), style: const TextStyle(fontSize: 38, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    if (to == 'SYP')
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text('= ${(res * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
+                      ),
+                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      OutlinedButton(
+                        onPressed: () => s.copy(res.toStringAsFixed(2)),
+                        style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                        child: const Text('نسخ'),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        onPressed: () => s.share('$amt $from = ${res.toStringAsFixed(2)} $to'),
+                        style: ElevatedButton.styleFrom(backgroundColor: cCy, foregroundColor: Colors.black, shape: const StadiumBorder()),
+                        child: const Text('إرسال', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ]),
+                  ]),
+                ),
+                const SizedBox(height: 10),
+                Glass(
+                  r: 14,
+                  c: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text('1 $from = ${(s.usdTo(to) / s.usdTo(from)).toStringAsFixed(4)} $to', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    ),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text('1 $to = ${(s.usdTo(from) / s.usdTo(to)).toStringAsFixed(4)} $from', style: const TextStyle(color: cGr, fontSize: 12)),
+                    ),
+                    Text('السعر: ${s.mkt.toStringAsFixed(2)} · ${s.online ? "متصل 100% (${s.lastUpdateStr})" : "محلي"} · السوق', style: TextStyle(color: s.online ? cGe : cGo, fontSize: 11)),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                Text('قيمة $amt $from بعملات أخرى', style: const TextStyle(fontWeight: FontWeight.bold, color: cGr)),
+                const SizedBox(height: 8),
+                ...otherRows,
+              ]);
+            }
+          }
+
+          // ==================== 4. المحفظة ====================
+          class WalletTab extends StatelessWidget {
+            const WalletTab({super.key});
+
+            void _addAssetDialog(BuildContext context) {
+              String type = 'GOLD21';
+              final amtCtrl = TextEditingController(text: '1');
+              const types = {
+                'GOLD21': 'ذهب عيار 21 (غرام)',
+                'GOLD24': 'ذهب عيار 24 (غرام)',
+                'GOLD18': 'ذهب عيار 18 (غرام)',
+                'SILVER': 'فضة (غرام)',
+                'USD': 'دولار أمريكي',
+                'EUR': 'يورو',
+                'TRY': 'ليرة تركية',
+                'SYP_NEW': 'ليرة سورية جديدة',
+              };
+              showDialog(
+                context: context,
+                builder: (ctx) {
+                  return StatefulBuilder(
+                    builder: (ctx, setD) {
+                      return AlertDialog(
+                        backgroundColor: cdBg,
+                        title: const Text('إضافة أصل للمحفظة'),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            DropdownButton<String>(
+                              value: type,
+                              isExpanded: true,
+                              dropdownColor: cdBg,
+                              items: types.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+                              onChanged: (v) => setD(() => type = v!),
+                            ),
+                            TextField(
+                              controller: amtCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'الكمية / الوزن'),
+                            ),
+                          ],
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('إلغاء'),
+                          ),
+                          ElevatedButton(
+                            onPressed: () {
+                              final v = double.tryParse(amtCtrl.text);
+                              if (v != null && v > 0) {
+                                st.assets.add({'type': type, 'amount': v});
+                                st.save();
+                                st.notifyListeners();
+                              }
+                              Navigator.pop(ctx);
+                            },
+                            child: const Text('حفظ'),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              final s = st;
+              if (s.assets.isEmpty) {
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                  children: [
+                    const Align(alignment: Alignment.centerRight, child: Text('المحفظة', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold))),
+                    const SizedBox(height: 20),
+                    Glass(
+                      p: const EdgeInsets.all(22),
+                      c: Column(children: [
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(color: cCy.withOpacity(0.12), shape: BoxShape.circle),
+                          child: const Icon(Icons.account_balance_wallet_outlined, color: cCy, size: 42),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text('اعرف قيمة مدخراتك لحظة بلحظة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'سجّل ما تملكه من عملات أجنبية وذهب وليرة سورية، لتعرف قيمته الإجمالية بالليرة والدولار وفق أسعار السوق الحالية.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: cGr, fontSize: 12),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            onPressed: () => _addAssetDialog(context),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: cCy,
+                              foregroundColor: Colors.black,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                            child: const Text('+ أضف أول أصل', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text('🔒 تُحفظ بيانات المحفظة على هذا الجهاز فقط، ولا تُرسل إلى أي خادم.', style: TextStyle(color: cGr, fontSize: 11)),
+                      ]),
+                    ),
+                  ],
+                );
+              }
+
+              final tot = s.walletTotal;
+              const names = {
+                'GOLD21': 'ذهب عيار 21',
+                'GOLD24': 'ذهب عيار 24',
+                'GOLD18': 'ذهب عيار 18',
+                'SILVER': 'فضة',
+                'SYP_NEW': 'ليرة سورية جديدة',
+                'USD': 'دولار',
+                'EUR': 'يورو',
+                'TRY': 'ليرة تركية',
+              };
+              final assetRows = <Widget>[];
+              for (int i = 0; i < s.assets.length; i++) {
+                final a = s.assets[i];
+                final val = s.assetValue(a);
+                final idx = i;
+                assetRows.add(
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Glass(
+                      r: 14,
+                      c: Row(children: [
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(names[a['type']] ?? '${a['type']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                            Text('${(a['amount'] as num).toStringAsFixed(2)}', style: const TextStyle(color: cGr, fontSize: 12)),
+                          ]),
+                        ),
+                        Text('${val.toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold)),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: cRe, size: 20),
+                          onPressed: () {
+                            st.assets.removeAt(idx);
+                            st.save();
+                            st.notifyListeners();
+                          },
+                        ),
+                      ]),
+                    ),
+                  ),
+                );
+              }
+
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                children: [
+                  Row(children: [
+                    const Text('المحفظة', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () => _addAssetDialog(context),
+                      icon: const Icon(Icons.add, color: cCy),
+                      label: const Text('إضافة', style: TextStyle(color: cCy)),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Glass(
+                    bc: cCy.withOpacity(0.4),
+                    c: Column(children: [
+                      const Text('إجمالي قيمة المدخرات', style: TextStyle(color: cGr, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      Text('${tot.toStringAsFixed(0)} ل.س', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: cCy)),
+                      Text('ما يعادل \$${(tot / s.mkt).toStringAsFixed(1)}', style: const TextStyle(color: cGr, fontSize: 13)),
+                    ]),
+                  ),
+                  const SizedBox(height: 12),
+                  ...assetRows,
+                ],
+              );
+            }
+          }
+
+          // ==================== 5. المزيد ====================
+          class MoreTab extends StatelessWidget {
+            const MoreTab({super.key});
+
+            void _msg(BuildContext context, String t, String b) {
+              showDialog(
+                context: context,
+                builder: (ctx) {
+                  return AlertDialog(
+                    backgroundColor: cdBg,
+                    title: Text(t),
+                    content: Text(b),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً')),
+                    ],
+                  );
+                },
+              );
+            }
+
+            Widget _banner(String t, String sub, IconData i, Color c, VoidCallback f) {
+              return GestureDetector(
+                onTap: f,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Glass(
+                    r: 16,
+                    bc: c.withOpacity(0.3),
+                    c: Row(children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: c.withOpacity(0.15), borderRadius: BorderRadius.circular(12)),
+                        child: Icon(i, color: c),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(t, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: c)),
+                          const SizedBox(height: 2),
+                          Text(sub, style: const TextStyle(fontSize: 11, color: cGr)),
+                        ]),
+                      ),
+                      const Icon(Icons.keyboard_arrow_left, color: cGr),
+                    ]),
+                  ),
+                ),
+              );
+            }
+
+            Widget _sec(String t) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 8),
+                child: Align(alignment: Alignment.centerRight, child: Text(t, style: const TextStyle(color: cGr, fontSize: 13, fontWeight: FontWeight.bold))),
+              );
+            }
+
+            Widget _grp(List<Widget> ch) {
+              return Glass(r: 16, p: const EdgeInsets.symmetric(vertical: 4), c: Column(children: ch));
+            }
+
+            Widget _row(BuildContext context, IconData i, String t, VoidCallback f, {bool cy = false}) {
+              return ListTile(
+                dense: true,
+                leading: Icon(i, color: cy ? cCy : Colors.white70, size: 20),
+                title: Text(t, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: cy ? cCy : (st.themeIdx == 1 ? Colors.black87 : Colors.white))),
+                trailing: const Icon(Icons.keyboard_arrow_left, color: cGr, size: 20),
+                onTap: f,
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              final s = st;
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                children: [
+                  const Align(alignment: Alignment.centerRight, child: Text('المزيد', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold))),
+                  const SizedBox(height: 12),
+                  _banner('إزالة الإعلانات', 'اشتراك شهري أو سنوي يمكن إلغاؤه في أي وقت', Icons.block, cCy, () => _msg(context, 'إزالة الإعلانات', 'التطبيق خالٍ من الإعلانات المزعجة حالياً.')),
+                  _banner('ادعُ أصدقاءك', '10 أصدقاء = شهر كامل بلا إعلانات', Icons.card_giftcard, cGo, () => s.share('حمّل تطبيق ليرتي لمتابعة أسعار الليرة والذهب: من تطوير أسامة (wwwosamaal24-cell)')),
+                  Glass(
+                    bc: cCy.withOpacity(0.35),
+                    c: Row(children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF00B4D8), Color(0xFF0077B6)]), borderRadius: BorderRadius.circular(12)),
+                        child: const Icon(Icons.show_chart, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('ليرتي', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 19, color: cCy)),
+                          Text('سعر الليرة السورية لحظة بلحظة', style: TextStyle(fontSize: 11, color: cGr)),
+                        ]),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(color: const Color(0xFF0A2E4A), borderRadius: BorderRadius.circular(10)),
+                        child: const Text('v3.3', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 14),
+                  _sec('الأدوات'),
+                  _grp([
+                    _row(context, Icons.notifications_active_outlined, T('alerts'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AlertsScreen()))),
+                    _row(context, Icons.widgets_outlined, T('widgets'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WidgetsScreen()))),
+                  ]),
+                  _sec('التخصيص'),
+                  _grp([
+                    _row(context, Icons.mosque, T('prayer'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrayerScreen()))),
+                    _row(context, Icons.language, T('lang'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LangScreen()))),
+                    _row(context, Icons.dark_mode_outlined, T('theme'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ThemeScreen()))),
+                    _row(context, Icons.settings_outlined, T('settings'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()))),
+                  ]),
+                  _sec('ادعم التطبيق'),
+                  _grp([
+                    _row(context, Icons.share_outlined, 'مشاركة التطبيق', () => s.share('تطبيق ليرتي - أسعار الليرة والذهب والمحروقات - تطوير أسامة (wwwosamaal24-cell)'), cy: true),
+                    _row(context, Icons.star_border, 'قيّم التطبيق', () => _msg(context, 'شكراً لك', 'تقييمك يساعدنا على التطوير المستمر.'), cy: true),
+                  ]),
+                  _sec('رأيك والدعم الفني'),
+                  _grp([
+                    _row(context, Icons.bug_report_outlined, 'أبلغ عن عطل', () => _msg(context, 'الإبلاغ عن عطل', 'يرجى التواصل عبر حساب المطور wwwosamaal24-cell')),
+                    _row(context, Icons.auto_awesome_outlined, 'اطلب ميزة', () => _msg(context, 'طلب ميزة', 'أرسل مقترحك لحساب المطور wwwosamaal24-cell')),
+                    _row(context, Icons.chat_bubble_outline, 'شاركنا رأيك', () => _msg(context, 'رأيك يهمنا', 'شكراً لاستخدامك تطبيق ليرتي!')),
+                  ]),
+                  _sec('عن التطبيق'),
+                  _grp([
+                    _row(context, Icons.article_outlined, 'المنهجية', () => _msg(context, 'المنهجية والمصادر', 'يتم جلب أسعار العملات من open.er-api.com واحتياطياً من exchangerate-api.com و currency-api، والذهب والفضة من gold-api.com، والعملات الرقمية من coingecko.com، مع حساب مواقيت الصلاة فلكياً.')),
+                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.3\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
+                    _row(context, Icons.privacy_tip_outlined, 'الخصوصية', () => _msg(context, 'الخصوصية', 'جميع بياناتك محفوظة محلياً على هاتفك فقط ولا تُرسل لأي خادم.')),
+                    _row(context, Icons.description_outlined, 'الشروط', () => _msg(context, 'الشروط', 'الأسعار المعروضة لأغراض المعلومات فقط ولا تُعد نصيحة استثمارية.')),
+                    _row(context, Icons.info_outline, 'إخلاء المسؤولية', () => _msg(context, 'إخلاء المسؤولية', 'المستخدم مسؤول عن التحقق من الأسعار الرسمية قبل أي تعامل مالي.')),
+                  ]),
+                  const SizedBox(height: 12),
+                  const Center(child: Text('الإصدار 3.3.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
+                ],
+              );
+            }
+          }
+
+          class ThemeScreen extends StatelessWidget {
+            const ThemeScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              return AnimatedBuilder(
+                animation: st,
+                builder: (_, __) {
+                  const opts = ['النظام', 'فاتح', 'داكن'];
+                  return Scaffold(
+                    backgroundColor: bgD,
+                    appBar: AppBar(
+                      backgroundColor: Colors.transparent,
+                      title: const Text('المظهر'),
+                      centerTitle: true,
+                      leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                    ),
+                    body: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        Glass(
+                          p: const EdgeInsets.symmetric(vertical: 8),
+                          c: Column(children: List.generate(3, (i) {
+                            return ListTile(
+                              dense: true,
+                              title: Text(opts[i], style: const TextStyle(fontWeight: FontWeight.bold)),
+                              trailing: st.themeIdx == i ? const Icon(Icons.check, color: cCy) : null,
+                              onTap: () {
+                                st.themeIdx = i;
+                                st.save();
+                                st.notifyListeners();
+                              },
+                            );
+                          })),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            }
+          }
+
+          class LangScreen extends StatelessWidget {
+            const LangScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              return AnimatedBuilder(
+                animation: st,
+                builder: (_, __) {
+                  const opts = [
+                    ('English', 'en'),
+                    ('العربية', 'ar'),
+                    ('Türkçe', 'tr'),
+                    ('Deutsch', 'de'),
+                    ('Español', 'es'),
+                  ];
+                  return Scaffold(
+                    backgroundColor: bgD,
+                    appBar: AppBar(
+                      backgroundColor: Colors.transparent,
+                      title: const Text('اللغة'),
+                      centerTitle: true,
+                      leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                    ),
+                    body: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        Glass(
+                          p: const EdgeInsets.symmetric(vertical: 8),
+                          c: Column(children: opts.map((o) {
+                            return ListTile(
+                              dense: true,
+                              title: Text(o.$1, style: const TextStyle(fontWeight: FontWeight.bold)),
+                              trailing: st.lang == o.$2 ? const Icon(Icons.check, color: cCy) : null,
+                              onTap: () {
+                                st.lang = o.$2;
+                                st.save();
+                                st.notifyListeners();
+                                Navigator.pop(context);
+                              },
+                            );
+                          }).toList()),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            }
+          }
+
+          class AlertsScreen extends StatelessWidget {
+            const AlertsScreen({super.key});
+
+            void _add(BuildContext context) {
+              final ctrl = TextEditingController(text: '145');
+              bool above = true;
+              showDialog(
+                context: context,
+                builder: (ctx) {
+                  return StatefulBuilder(
+                    builder: (ctx, setD) {
+                      return AlertDialog(
+                        backgroundColor: cdBg,
+                        title: const Text('تنبيه جديد'),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                              ChoiceChip(label: const Text('فوق السعر'), selected: above, onSelected: (_) => setD(() => above = true)),
+                              const SizedBox(width: 8),
+                              ChoiceChip(label: const Text('تحت السعر'), selected: !above, onSelected: (_) => setD(() => above = false)),
+                            ]),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: ctrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'سعر الدولار المستهدف', suffixText: 'ل.س'),
+                            ),
+                          ],
+                        ),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                          ElevatedButton(
+                            onPressed: () {
+                              final v = double.tryParse(ctrl.text);
+                              if (v != null) {
+                                st.alerts.add({'rate': v, 'above': above, 'active': true});
+                                st.save();
+                                st.notifyListeners();
+                              }
+                              Navigator.pop(ctx);
+                            },
+                            child: const Text('إضافة'),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return AnimatedBuilder(
+                animation: st,
+                builder: (_, __) {
+                  return Scaffold(
+                    backgroundColor: bgD,
+                    extendBody: true,
+                    appBar: AppBar(
+                      backgroundColor: Colors.transparent,
+                      title: const Text('التنبيهات'),
+                      centerTitle: true,
+                      actions: [
+                        TextButton(
+                          onPressed: () => _add(context),
+                          child: const Text('+ تنبيه جديد', style: TextStyle(color: cCy, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                      leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                    ),
+                    floatingActionButton: FloatingActionButton(
+                      backgroundColor: cCy,
+                      foregroundColor: Colors.black,
+                      onPressed: () => _add(context),
+                      child: const Icon(Icons.add),
+                    ),
+                    body: st.alerts.isEmpty
+                        ? ListView(
+                            padding: const EdgeInsets.all(16),
+                            children: [
+                              Glass(
+                                c: Column(children: [
+                                  const Text('لا توجد تنبيهات بعد', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                                  const SizedBox(height: 6),
+                                  const Text('احصل على إشعار عند تجاوز السعر حداً تحدده.', style: TextStyle(color: cGr, fontSize: 12)),
+                                  const SizedBox(height: 8),
+                                  GestureDetector(
+                                    onTap: () => _add(context),
+                                    child: const Text('مقترح: دولار فوق 145', style: TextStyle(color: cCy, fontWeight: FontWeight.bold)),
+                                  ),
+                                ]),
+                              ),
+                            ],
+                          )
+                        : ListView(
+                            padding: const EdgeInsets.all(16),
+                            children: st.alerts.asMap().entries.map((e) {
+                              final al = e.value;
+                              final i = e.key;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Glass(
+                                  r: 14,
+                                  c: Row(children: [
+                                    Icon(al['above'] == true ? Icons.arrow_upward : Icons.arrow_downward, color: al['above'] == true ? cRe : cGe),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                        Text('دولار ${al['above'] == true ? 'فوق' : 'تحت'} ${(al['rate'] as num).toStringAsFixed(1)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                        Text(al['active'] == true ? 'نشط' : 'تم التنبيه', style: TextStyle(fontSize: 11, color: al['active'] == true ? cCy : cGr)),
+                                      ]),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, color: cRe),
+                                      onPressed: () {
+                                        st.alerts.removeAt(i);
+                                        st.save();
+                                        st.notifyListeners();
+                                      },
+                                    ),
+                                  ]),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                  );
+                },
+              );
+            }
+          }
+
+          class WidgetsScreen extends StatelessWidget {
+            const WidgetsScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              const list = [
+                'نظرة عامة: سعر الدولار مع رسم بياني لأسبوع',
+                'الساعة والتاريخ مع سعر العملة',
+                'سعر عملة واحدة، ويظهر أيضاً على شاشة القفل في آيفون',
+                'لوحة العملات الرئيسية مع الذهب والبنزين',
+                'أسعار الذهب لغرام عيار 21 و24',
+                'أسعار المحروقات الرسمية',
+                'مواقيت الصلاة مع التاريخ والصلاة القادمة، وتتبع مدينة التطبيق',
+              ];
+              return Scaffold(
+                backgroundColor: bgD,
+                appBar: AppBar(
+                  backgroundColor: Colors.transparent,
+                  title: const Text('ودجات الشاشة الرئيسية'),
+                  centerTitle: true,
+                  leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                ),
+                body: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Center(
+                      child: Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(color: cCy.withOpacity(0.12), borderRadius: BorderRadius.circular(22)),
+                        child: const Icon(Icons.widgets_outlined, color: cCy, size: 40),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('تابع السعر دون فتح التطبيق. كل ودجت يتحدث وحده ويعرض آخر سعر محفوظ عند انقطاع الإنترنت.', textAlign: TextAlign.center, style: TextStyle(color: cGr, fontSize: 12)),
+                    const SizedBox(height: 16),
+                    const Align(alignment: Alignment.centerRight, child: Text('طريقة الإضافة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                    const SizedBox(height: 8),
+                    Glass(c: const Text('اضغط مطولاً على مساحة فارغة في الشاشة الرئيسية، ثم اختر «الأدوات» أو «Widgets»، وابحث عن «ليرتي».', style: TextStyle(fontSize: 13))),
+                    const SizedBox(height: 16),
+                    const Align(alignment: Alignment.centerRight, child: Text('الودجات المتاحة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                    const SizedBox(height: 8),
+                    Glass(
+                      c: Column(children: list.map((t) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          child: Row(children: [
+                            const Icon(Icons.circle, color: cCy, size: 8),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text(t, style: const TextStyle(fontSize: 13))),
+                          ]),
+                        );
+                      }).toList()),
+                    ),
+                  ],
+                ),
+              );
+            }
+          }
+
+          class PrayerScreen extends StatelessWidget {
+            const PrayerScreen({super.key});
+            Widget _pRow(String name, String time, bool val, Function(bool) onCh) {
+              return SwitchListTile(
+                dense: true,
+                title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text(time, style: const TextStyle(color: cGr)),
+                value: val,
+                activeColor: cCy,
+                onChanged: onCh,
+              );
+            }
+            @override
+            Widget build(BuildContext context) {
+              return AnimatedBuilder(
+                animation: st,
+                builder: (_, __) {
+                  final s = st;
+                  final ph = s.pHours;
+                  return Scaffold(
+                    backgroundColor: bgD,
+                    extendBody: true,
+                    appBar: AppBar(
+                      backgroundColor: Colors.transparent,
+                      title: const Text('الأذان ومواقيت الصلاة'),
+                      centerTitle: true,
+                      leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                    ),
+                    body: ListView(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 40),
+                      children: [
+                        const Align(alignment: Alignment.centerRight, child: Text('المكان', style: TextStyle(color: cGr, fontWeight: FontWeight.bold))),
+                        const SizedBox(height: 6),
+                        Glass(
+                          c: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Row(children: [
+                              const Icon(Icons.location_on, color: cCy),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text('موقعي الحالي · ${s.city}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                  const Text('آخر تحديث: 31 كانون الأول، 3:06 م', style: TextStyle(fontSize: 11, color: cGr)),
+                                ]),
+                              ),
+                              GestureDetector(onTap: s.detectLoc, child: const Text('تحديث', style: TextStyle(color: cCy, fontWeight: FontWeight.bold))),
+                            ]),
+                            const Divider(color: cBrd),
+                            const Text('أو اختر مدينة', style: TextStyle(fontSize: 12, color: cGr)),
+                            const SizedBox(height: 8),
+                            Wrap(spacing: 6, runSpacing: 6, children: List.generate(kCities.length, (i) {
+                              return GestureDetector(
+                                onTap: () {
+                                  s.ci = i;
+                                  s.lat = (kCities[i]['la'] as num).toDouble();
+                                  s.lon = (kCities[i]['lo'] as num).toDouble();
+                                  s.save();
+                                  s.schedAdhan();
+                                  s.notifyListeners();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  decoration: BoxDecoration(color: s.ci == i ? cCy.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(20), border: Border.all(color: s.ci == i ? cCy : cBrd)),
+                                  child: Text(kCities[i]['n'] as String, style: TextStyle(fontSize: 12, color: s.ci == i ? cCy : Colors.white)),
+                                ),
+                              );
+                            })),
+                          ]),
+                        ),
+                        const SizedBox(height: 14),
+                        const Align(alignment: Alignment.centerRight, child: Text('الأذان', style: TextStyle(color: cGr, fontWeight: FontWeight.bold))),
+                        const SizedBox(height: 6),
+                        Glass(
+                          c: Column(children: [
+                            SwitchListTile(
+                              title: const Text('الأذان عند دخول الوقت', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                              subtitle: const Text('أذان الحرم المكي عند كل صلاة', style: TextStyle(fontSize: 11, color: cGr)),
+                              value: s.adhanOn,
+                              activeColor: cCy,
+                              onChanged: (v) {
+                                s.adhanOn = v;
+                                s.save();
+                                if (v) {
+                                  s.schedAdhan();
+                                } else {
+                                  native.invokeMethod('cancelAdhan');
+                                }
+                                s.notifyListeners();
+                              },
+                            ),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [0, 1, 2].map((m) {
+                              return GestureDetector(
+                                onTap: () {
+                                  s.adhanMode = m;
+                                  s.save();
+                                  s.notifyListeners();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                  decoration: BoxDecoration(color: s.adhanMode == m ? cCy.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(10), border: Border.all(color: s.adhanMode == m ? cCy : cBrd)),
+                                  child: Text(['صامت', 'تنبيه صوتي', 'الأذان'][m], style: TextStyle(fontSize: 12, color: s.adhanMode == m ? cCy : cGr)),
+                                ),
+                              );
+                            }).toList()),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: () => s.notif(3001, '🕌 تجربة الأذان', 'حان موعد الصلاة - تجربة', ch: 'adhan'),
+                              icon: const Icon(Icons.play_arrow, color: cCy),
+                              label: const Text('استماع · الحرم المكي الشريف', style: TextStyle(color: cCy)),
+                            ),
+                          ]),
+                        ),
+                        const SizedBox(height: 14),
+                        const Align(alignment: Alignment.centerRight, child: Text('الصلوات', style: TextStyle(color: cGr, fontWeight: FontWeight.bold))),
+                        const SizedBox(height: 6),
+                        Glass(
+                          c: Column(children: [
+                            _pRow('الفجر', fmtH(ph['fajr']!), s.aF, (v) { s.aF = v; s.save(); s.schedAdhan(); s.notifyListeners(); }),
+                            _pRow('الظهر', fmtH(ph['dhuhr']!), s.aD, (v) { s.aD = v; s.save(); s.schedAdhan(); s.notifyListeners(); }),
+                            _pRow('العصر', fmtH(ph['asr']!), s.aA, (v) { s.aA = v; s.save(); s.schedAdhan(); s.notifyListeners(); }),
+                            _pRow('المغرب', fmtH(ph['maghrib']!), s.aM, (v) { s.aM = v; s.save(); s.schedAdhan(); s.notifyListeners(); }),
+                            _pRow('العشاء', fmtH(ph['isha']!), s.aI, (v) { s.aI = v; s.save(); s.schedAdhan(); s.notifyListeners(); }),
+                          ]),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text('يُرفع الأذان للصلوات المفعلة فقط', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: cGr)),
+                        const SizedBox(height: 14),
+                        const Align(alignment: Alignment.centerRight, child: Text('وصول الأذان في وقته', style: TextStyle(color: cGr, fontWeight: FontWeight.bold))),
+                        const SizedBox(height: 6),
+                        Glass(
+                          c: Column(children: [
+                            const ListTile(
+                              leading: Icon(Icons.check_circle, color: cGe),
+                              title: Text('الإشعارات', style: TextStyle(fontWeight: FontWeight.bold)),
+                              subtitle: Text('مفعل', style: TextStyle(fontSize: 11, color: cGr)),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.warning_amber_rounded, color: cGo),
+                              title: const Text('التنبيهات والتذكيرات'),
+                              subtitle: const Text('ليرفع الأذان على الدقيقة', style: TextStyle(fontSize: 11, color: cGr)),
+                              trailing: ElevatedButton(
+                                onPressed: () => s.notif(3010, 'تم التفعيل', 'تم تفعيل التذكيرات'),
+                                style: ElevatedButton.styleFrom(backgroundColor: cCy, foregroundColor: Colors.black),
+                                child: const Text('تفعيل'),
+                              ),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.warning_amber_rounded, color: cGo),
+                              title: const Text('تحسين البطارية'),
+                              subtitle: const Text('أوقفه ليرتي حتى لا يؤخر الأذان', style: TextStyle(fontSize: 11, color: cGr)),
+                              trailing: ElevatedButton(
+                                onPressed: () {},
+                                style: ElevatedButton.styleFrom(backgroundColor: cCy, foregroundColor: Colors.black),
+                                child: const Text('تفعيل'),
+                              ),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.notifications_active, color: cCy),
+                              title: const Text('جرّب الأذان'),
+                              subtitle: const Text('إشعار تجريبي بعد 10 ثوانٍ', style: TextStyle(fontSize: 11, color: cGr)),
+                              onTap: () => s.notif(3020, '🕌 تجربة الأذان', 'سيصلك الأذان في وقته بإذن الله', ch: 'adhan'),
+                            ),
+                          ]),
+                        ),
+                        const SizedBox(height: 12),
+                        const Center(child: Text('رابطة العالم الإسلامي · عصر شافعي', style: TextStyle(fontSize: 11, color: cGr))),
+                      ],
+                    ),
+                  );
+                },
+              );
+            }
+          }
+
+          class SettingsScreen extends StatelessWidget {
+            const SettingsScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              return AnimatedBuilder(
+                animation: st,
+                builder: (_, __) {
+                  return Scaffold(
+                    backgroundColor: bgD,
+                    appBar: AppBar(
+                      backgroundColor: Colors.transparent,
+                      title: const Text('الإعدادات'),
+                      centerTitle: true,
+                      leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                    ),
+                    body: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        Glass(
+                          c: Column(children: [
+                            ListTile(
+                              leading: const Icon(Icons.tune, color: cCy),
+                              title: const Text('تعديل سعر السوق اليدوي'),
+                              subtitle: Text('الحالي: ${st.base.toStringAsFixed(2)} ل.س', style: const TextStyle(fontSize: 12, color: cGr)),
+                              onTap: () {
+                                final c = TextEditingController(text: st.base.toStringAsFixed(2));
+                                showDialog(
+                                  context: context,
+                                  builder: (ctx) {
+                                    return AlertDialog(
+                                      backgroundColor: cdBg,
+                                      title: const Text('سعر الدولار في السوق'),
+                                      content: TextField(controller: c, keyboardType: TextInputType.number),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () {
+                                            st.manual = false;
+                                            st.refresh();
+                                            Navigator.pop(ctx);
+                                          },
+                                          child: const Text('تلقائي'),
+                                        ),
+                                        ElevatedButton(
+                                          onPressed: () {
+                                            final v = double.tryParse(c.text);
+                                            if (v != null) {
+                                              st.base = v;
+                                              st.manual = true;
+                                              st.save();
+                                              st.notifyListeners();
+                                            }
+                                            Navigator.pop(ctx);
+                                          },
+                                          child: const Text('حفظ'),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.layers_outlined, color: cCy),
+                              title: Text(st.overlay ? 'إيقاف الظهور فوق التطبيقات' : 'تشغيل الظهور فوق التطبيقات'),
+                              onTap: () => st.toggleOverlay(!st.overlay),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.refresh, color: cCy),
+                              title: const Text('تحديث البيانات الآن'),
+                              onTap: st.refresh,
+                            ),
+                          ]),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            }
+          }
+          EOF
+
+      - name: Build APK
+        run: |
+          cd lirati
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lirati-apk
+          path: lirati/build/app/outputs/flutter-apk/app-release.apk

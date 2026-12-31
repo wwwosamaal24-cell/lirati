@@ -28,28 +28,31 @@ jobs:
         run: |
           python3 - << 'PY'
           import re
+          # تحديث إصدار Kotlin في settings.gradle
           p = 'lirati/android/settings.gradle'
           s = open(p).read()
           s = re.sub(r'id "org\.jetbrains\.kotlin\.android" version "[^"]+"', 'id "org.jetbrains.kotlin.android" version "1.9.24"', s)
           open(p, 'w').write(s)
 
+          # تحديث إصدار Kotlin في build.gradle الرئيسي
           p2 = 'lirati/android/build.gradle'
           s2 = open(p2).read()
           s2 = re.sub(r'ext\.kotlin_version = .*', 'ext.kotlin_version = "1.9.24"', s2)
           open(p2, 'w').write(s2)
 
+          # تحديث إعدادات التطبيق (compileSdk, desugaring, Java 17)
           p3 = 'lirati/android/app/build.gradle'
           s3 = open(p3).read()
-          s3 = s3.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 34')
-          s3 = s3.replace('compileSdk flutter.compileSdkVersion', 'compileSdk 34')
+          s3 = s3.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 35')
+          s3 = s3.replace('compileSdk flutter.compileSdkVersion', 'compileSdk 35')
           s3 = s3.replace('minSdkVersion flutter.minSdkVersion', 'minSdkVersion 23')
           s3 = s3.replace('minSdk flutter.minSdkVersion', 'minSdk 23')
-          s3 = s3.replace('targetSdkVersion flutter.targetSdkVersion', 'targetSdkVersion 34')
-          s3 = s3.replace('targetSdk flutter.targetSdkVersion', 'targetSdk 34')
+          s3 = s3.replace('targetSdkVersion flutter.targetSdkVersion', 'targetSdkVersion 35')
+          s3 = s3.replace('targetSdk flutter.targetSdkVersion', 'targetSdk 35')
           if 'coreLibraryDesugaringEnabled' not in s3:
               s3 = s3.replace('android {', 'android {\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n        sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17\n    }\n    kotlinOptions { jvmTarget = "17" }')
           if 'coreLibraryDesugaring' not in s3:
-              s3 = s3.replace('dependencies {', 'dependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"')
+              s3 = s3.replace('dependencies {', 'dependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"')
           open(p3, 'w').write(s3)
           PY
 
@@ -1024,7 +1027,6 @@ jobs:
                         onPressed: s.loading ? null : s.refresh,
                       ),
                     ]),
-                    // شريط المحافظة
                     Glass(
                       rad: 14,
                       pad: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1103,7 +1105,6 @@ jobs:
                       }),
                     ]),
                     const SizedBox(height: 10),
-                    // بطاقة مواقيت الصلاة الحقيقية
                     Glass(
                       borderCol: cCyan.withOpacity(0.3),
                       child: Row(children: [
@@ -1117,7 +1118,6 @@ jobs:
                       ]),
                     ),
                     const SizedBox(height: 10),
-                    // استطلاع التصويت
                     Glass(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         const Text('بكم صرفت الدولار في محافظتك؟', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
@@ -1138,7 +1138,6 @@ jobs:
                       ]),
                     ),
                     const SizedBox(height: 10),
-                    // المحروقات
                     Glass(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         const Row(children: [Text('المحروقات الرسمية', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), Spacer(), Icon(Icons.local_gas_station, color: cCyan, size: 18)]),

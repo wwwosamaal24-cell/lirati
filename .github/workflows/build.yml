@@ -18,25 +18,68 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.29.3'
           channel: 'stable'
           cache: true
 
       - name: Create Flutter Project
         run: flutter create --org com.osama --project-name lirati lirati
 
+      - name: Fix Gradle and Kotlin config
+        run: |
+          python3 - << 'PY'
+          import re
+
+          p1 = 'lirati/android/settings.gradle'
+          s1 = open(p1).read()
+          s1 = re.sub(r'id "org\.jetbrains\.kotlin\.android" version "[^"]+"', 'id "org.jetbrains.kotlin.android" version "1.9.24"', s1)
+          open(p1, 'w').write(s1)
+
+          p2 = 'lirati/android/build.gradle'
+          s2 = open(p2).read()
+          s2 = re.sub(r'ext\.kotlin_version\s*=.*', 'ext.kotlin_version = "1.9.24"', s2)
+          open(p2, 'w').write(s2)
+
+          p3 = 'lirati/android/app/build.gradle'
+          s3 = open(p3).read()
+          s3 = re.sub(r'compileSdkVersion\s+flutter\.compileSdkVersion', 'compileSdkVersion 34', s3)
+          s3 = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 23', s3)
+          s3 = re.sub(r'targetSdkVersion\s+flutter\.targetSdkVersion', 'targetSdkVersion 34', s3)
+
+          if 'coreLibraryDesugaringEnabled' not in s3:
+              s3 = s3.replace('compileOptions {', 'compileOptions {\n            coreLibraryDesugaringEnabled true\n            sourceCompatibility JavaVersion.VERSION_17\n            targetCompatibility JavaVersion.VERSION_17')
+          if 'jvmTarget' not in s3:
+              s3 = s3.replace('kotlinOptions {', 'kotlinOptions {\n            jvmTarget = "17"')
+          if 'coreLibraryDesugaring' not in s3:
+              s3 = s3.replace('dependencies {', 'dependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"')
+
+          open(p3, 'w').write(s3)
+          PY
+
       - name: Write pubspec.yaml
         run: |
           cat > lirati/pubspec.yaml << 'EOF'
           name: lirati
-          description: Lirati Syria Prices
+          description: ليرتي - أسعار سوريا الحقيقية
           publish_to: 'none'
           version: 3.0.0+3
+
           environment:
             sdk: '>=3.0.0 <4.0.0'
+
           dependencies:
             flutter:
               sdk: flutter
+            http: ^1.2.0
+            shared_preferences: 2.3.2
+            geolocator: 13.0.1
+            flutter_local_notifications: 17.2.3
+            timezone: ^0.9.4
+            adhan: ^2.0.0+1
+
+          dependency_overrides:
+            geolocator_android: 4.6.1
+
           flutter:
             uses-material-design: true
           EOF

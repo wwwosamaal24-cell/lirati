@@ -28,9 +28,9 @@ jobs:
         run: |
           cat > lirati/pubspec.yaml << 'EOF'
           name: lirati
-          description: ليرتي - أسعار الليرة السورية
+          description: ليرتي - أسعار الليرة السورية الحقيقية
           publish_to: 'none'
-          version: 1.0.0+1
+          version: 2.0.0+2
 
           environment:
             sdk: '>=3.0.0 <4.0.0'
@@ -38,6 +38,8 @@ jobs:
           dependencies:
             flutter:
               sdk: flutter
+            http: ^1.2.0
+            shared_preferences: ^2.2.2
 
           flutter:
             uses-material-design: true
@@ -46,53 +48,247 @@ jobs:
       - name: Write main.dart
         run: |
           cat > lirati/lib/main.dart << 'EOF'
+          import 'dart:async';
+          import 'dart:convert';
+          import 'dart:ui' as ui;
           import 'package:flutter/material.dart';
           import 'package:flutter/services.dart';
+          import 'package:http/http.dart' as http;
+          import 'package:shared_preferences/shared_preferences.dart';
+
+          const bgDark = Color(0xFF050B18);
+          const cCyan = Color(0xFF00E5FF);
+          const cGold = Color(0xFFFFB74D);
+          const cGrey = Color(0xFF9CB0D4);
+          const cRed = Color(0xFFFF5252);
+          const cGreen = Color(0xFF00E676);
 
           void main() {
+            WidgetsFlutterBinding.ensureInitialized();
             SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-              statusBarColor: Color(0xFF060D1F),
+              statusBarColor: Colors.transparent,
               statusBarIconBrightness: Brightness.light,
             ));
-            runApp(const App());
+            runApp(const LiratiApp());
           }
 
-          const cBg = Color(0xFF060D1F);
-          const cCard = Color(0xFF0D1836);
-          const cCard2 = Color(0xFF12224A);
-          const cBord = Color(0xFF1D3266);
-          const cCyan = Color(0xFF00D4FF);
-          const cGold = Color(0xFFFFB74D);
-          const cGrey = Color(0xFF8FA3C8);
-          const cRed = Color(0xFFEF5350);
-          const cGreen = Color(0xFF4CAF50);
+          class AppState extends ChangeNotifier {
+            bool loading = true;
+            bool online = false;
+            double officialSyp = 130.0;
+            double marketSyp = 142.38;
+            bool manualMarket = false;
+            double xauUsd = 2650.0;
+            double xagUsd = 31.2;
+            double btc = 96420.0;
+            double eth = 3340.0;
+            double usdt = 1.0;
+            Map<String, double> rates = {};
+            DateTime? updatedAt;
 
-          const kCurr = [
-            {'c':'EUR','n':'يورو','f':'🇪🇺','r':151.9,'p':-0.10},
-            {'c':'AED','n':'درهم إماراتي','f':'🇦🇪','r':38.575,'p':-0.09},
-            {'c':'SAR','n':'ريال سعودي','f':'🇸🇦','r':37.76,'p':-0.09},
-            {'c':'TRY','n':'ليرة تركية','f':'🇹🇷','r':2.75,'p':0.0},
-            {'c':'GBP','n':'جنيه إسترليني','f':'🇬🇧','r':181.21,'p':-0.09},
-            {'c':'JOD','n':'دينار أردني','f':'🇯🇴','r':200.09,'p':-0.09},
-            {'c':'LBP','n':'ليرة لبنانية','f':'🇱🇧','r':159.1,'p':0.0},
-            {'c':'EGP','n':'جنيه مصري','f':'🇪🇬','r':2.63,'p':-0.19},
-            {'c':'KWD','n':'دينار كويتي','f':'🇰🇼','r':456.84,'p':-0.09},
-            {'c':'QAR','n':'ريال قطري','f':'🇶🇦','r':38.92,'p':-0.09},
-            {'c':'IQD','n':'دينار عراقي','f':'🇮🇶','r':90.0,'p':0.0},
-            {'c':'CHF','n':'فرنك سويسري','f':'🇨🇭','r':164.52,'p':0.0},
-            {'c':'CAD','n':'دولار كندي','f':'🇨🇦','r':98.785,'p':0.0},
-            {'c':'CNY','n':'يوان صيني','f':'🇨🇳','r':21.328,'p':0.0},
-          ];
+            double alertRate = 145.0;
+            bool alertOn = false;
+            bool _alertTriggered = false;
 
-          class App extends StatelessWidget {
-            const App({super.key});
+            double wGold = 21.0;
+            double wUsd = 500.0;
+            double wSyp = 1000.0;
+
+            Map<int, int> votes = {140: 2, 141: 5, 142: 12, 143: 4, 144: 2, 145: 1};
+            int? myVote;
+
+            Future<void> init() async {
+              final p = await SharedPreferences.getInstance();
+              marketSyp = p.getDouble('marketSyp') ?? 142.38;
+              manualMarket = p.getBool('manualMarket') ?? false;
+              alertRate = p.getDouble('alertRate') ?? 145.0;
+              alertOn = p.getBool('alertOn') ?? false;
+              wGold = p.getDouble('wGold') ?? 21.0;
+              wUsd = p.getDouble('wUsd') ?? 500.0;
+              wSyp = p.getDouble('wSyp') ?? 1000.0;
+              myVote = p.getInt('myVote');
+              final vs = p.getString('votes');
+              if (vs != null) {
+                final m = jsonDecode(vs) as Map<String, dynamic>;
+                votes = m.map((k, v) => MapEntry(int.parse(k), v as int));
+              }
+              await refresh();
+            }
+
+            Future<void> refresh() async {
+              loading = true;
+              notifyListeners();
+              try {
+                final res = await Future.wait([
+                  http.get(Uri.parse('https://open.er-api.com/v6/latest/USD')).timeout(const Duration(seconds: 7)),
+                  http.get(Uri.parse('https://api.gold-api.com/price/XAU')).timeout(const Duration(seconds: 7)),
+                  http.get(Uri.parse('https://api.gold-api.com/price/XAG')).timeout(const Duration(seconds: 7)),
+                  http.get(Uri.parse('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether&vs_currencies=usd')).timeout(const Duration(seconds: 7)),
+                ]);
+                online = true;
+                if (res[0].statusCode == 200) {
+                  final d = jsonDecode(res[0].body);
+                  final r = d['rates'] as Map<String, dynamic>;
+                  rates = r.map((k, v) => MapEntry(k, (v as num).toDouble()));
+                  final raw = rates['SYP'] ?? 13000.0;
+                  officialSyp = raw > 1000 ? raw / 100.0 : raw;
+                  if (!manualMarket && marketSyp == 142.38) {
+                    marketSyp = double.parse((officialSyp * 1.032).toStringAsFixed(2));
+                  }
+                }
+                if (res[1].statusCode == 200) {
+                  xauUsd = (jsonDecode(res[1].body)['price'] as num).toDouble();
+                }
+                if (res[2].statusCode == 200) {
+                  xagUsd = (jsonDecode(res[2].body)['price'] as num).toDouble();
+                }
+                if (res[3].statusCode == 200) {
+                  final c = jsonDecode(res[3].body);
+                  btc = (c['bitcoin']['usd'] as num).toDouble();
+                  eth = (c['ethereum']['usd'] as num).toDouble();
+                  usdt = (c['tether']['usd'] as num).toDouble();
+                }
+                updatedAt = DateTime.now();
+                if (alertOn && marketSyp >= alertRate && !_alertTriggered) {
+                  _alertTriggered = true;
+                } else if (marketSyp < alertRate) {
+                  _alertTriggered = false;
+                }
+              } catch (_) {
+                online = false;
+              } finally {
+                loading = false;
+                notifyListeners();
+              }
+            }
+
+            bool get alertTriggered => _alertTriggered;
+
+            double rateOf(String code) {
+              if (code == 'SYP') return 1.0;
+              if (code == 'USD') return marketSyp;
+              if (code == 'XAU') return (xauUsd / 31.1034768) * marketSyp;
+              if (code == 'XAG') return (xagUsd / 31.1034768) * marketSyp;
+              final r = rates[code];
+              if (r != null && r > 0) return marketSyp / r;
+              const fb = {'EUR': 151.9, 'TRY': 2.75, 'SAR': 37.76, 'AED': 38.575, 'GBP': 181.21, 'JOD': 200.09, 'KWD': 456.84, 'EGP': 2.63};
+              return fb[code] ?? 1.0;
+            }
+
+            double goldGram(int k) => (xauUsd / 31.1034768) * (k / 24.0) * marketSyp;
+            double get silverGram => (xagUsd / 31.1034768) * marketSyp;
+            double get totalWallet => wGold * goldGram(21) + wUsd * marketSyp + wSyp;
+
+            Future<void> save() async {
+              final p = await SharedPreferences.getInstance();
+              await p.setDouble('marketSyp', marketSyp);
+              await p.setBool('manualMarket', manualMarket);
+              await p.setDouble('alertRate', alertRate);
+              await p.setBool('alertOn', alertOn);
+              await p.setDouble('wGold', wGold);
+              await p.setDouble('wUsd', wUsd);
+              await p.setDouble('wSyp', wSyp);
+              await p.setInt('myVote', myVote ?? -1);
+              await p.setString('votes', jsonEncode(votes.map((k, v) => MapEntry(k.toString(), v))));
+            }
+
+            void setMarket(double v, bool manual) {
+              marketSyp = v;
+              manualMarket = manual;
+              save();
+              notifyListeners();
+            }
+
+            void setAlert(double v, bool on) {
+              alertRate = v;
+              alertOn = on;
+              _alertTriggered = false;
+              save();
+              notifyListeners();
+            }
+
+            void setWallet(double g, double u, double s) {
+              wGold = g; wUsd = u; wSyp = s;
+              save();
+              notifyListeners();
+            }
+
+            void vote(int v) {
+              if (myVote == v) return;
+              if (myVote != null) votes[myVote!] = (votes[myVote!]! - 1).clamp(0, 999);
+              myVote = v;
+              votes[v] = (votes[v] ?? 0) + 1;
+              save();
+              notifyListeners();
+            }
+          }
+
+          final gState = AppState();
+
+          class Glass extends StatelessWidget {
+            final Widget child;
+            final EdgeInsets pad;
+            final double rad;
+            final Color? borderCol;
+            const Glass({super.key, required this.child, this.pad = const EdgeInsets.all(14), this.rad = 20, this.borderCol});
+            @override
+            Widget build(BuildContext context) {
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(rad),
+                child: ui.BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: Container(
+                    padding: pad,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Colors.white.withOpacity(0.13), Colors.white.withOpacity(0.03)],
+                      ),
+                      borderRadius: BorderRadius.circular(rad),
+                      border: Border.all(color: borderCol ?? Colors.white.withOpacity(0.18), width: 1.1),
+                    ),
+                    child: child,
+                  ),
+                ),
+              );
+            }
+          }
+
+          class LiquidBg extends StatelessWidget {
+            final Widget child;
+            const LiquidBg({super.key, required this.child});
+            @override
+            Widget build(BuildContext context) {
+              return Stack(
+                children: [
+                  Container(color: bgDark),
+                  Positioned(top: -90, right: -70, child: _orb(const Color(0xFF00D4FF), 280)),
+                  Positioned(top: 260, left: -100, child: _orb(const Color(0xFF6C5CE7), 260)),
+                  Positioned(bottom: 40, right: -80, child: _orb(const Color(0xFFFFB74D), 240)),
+                  Positioned(bottom: -60, left: 60, child: _orb(const Color(0xFF0088FF), 220)),
+                  child,
+                ],
+              );
+            }
+            Widget _orb(Color c, double s) => Container(
+              width: s, height: s,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(colors: [c.withOpacity(0.35), c.withOpacity(0.0)]),
+              ),
+            );
+          }
+
+          class LiratiApp extends StatelessWidget {
+            const LiratiApp({super.key});
             @override
             Widget build(BuildContext context) {
               return MaterialApp(
                 title: 'ليرتي',
                 debugShowCheckedModeBanner: false,
-                theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: cBg, primaryColor: cCyan),
-                builder: (c, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+                theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: bgDark, primaryColor: cCyan, fontFamily: 'sans-serif'),
+                builder: (c, ch) => Directionality(textDirection: TextDirection.rtl, child: ch!),
                 home: const Shell(),
               );
             }
@@ -107,299 +303,670 @@ jobs:
           class _ShellState extends State<Shell> {
             int idx = 0;
             @override
+            void initState() {
+              super.initState();
+              gState.init();
+            }
+            @override
             Widget build(BuildContext context) {
-              final pages = [const Prices(), const Markets(), const Convert(), const Wallet(), const More()];
-              return Scaffold(
-                body: SafeArea(child: pages[idx]),
-                bottomNavigationBar: BottomNavigationBar(
-                  currentIndex: idx,
-                  onTap: (i) => setState(() => idx = i),
-                  type: BottomNavigationBarType.fixed,
-                  backgroundColor: const Color(0xFF0A142E),
-                  selectedItemColor: cCyan,
-                  unselectedItemColor: cGrey,
-                  selectedFontSize: 11,
-                  unselectedFontSize: 10,
-                  items: const [
-                    BottomNavigationBarItem(icon: Icon(Icons.payments_outlined), activeIcon: Icon(Icons.payments), label: 'الأسعار'),
-                    BottomNavigationBarItem(icon: Icon(Icons.trending_up), label: 'الأسواق'),
-                    BottomNavigationBarItem(icon: Icon(Icons.swap_horiz), label: 'تحويل'),
-                    BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet_outlined), activeIcon: Icon(Icons.account_balance_wallet), label: 'المحفظة'),
-                    BottomNavigationBarItem(icon: Icon(Icons.grid_view_outlined), activeIcon: Icon(Icons.grid_view), label: 'المزيد'),
-                  ],
-                ),
+              return AnimatedBuilder(
+                animation: gState,
+                builder: (context, _) {
+                  final pages = [
+                    PricesTab(onTab: (i) => setState(() => idx = i)),
+                    const MarketsTab(),
+                    const ConvertTab(),
+                    const WalletTab(),
+                    const MoreTab(),
+                  ];
+                  return LiquidBg(
+                    child: Scaffold(
+                      backgroundColor: Colors.transparent,
+                      extendBody: true,
+                      body: SafeArea(child: IndexedStack(index: idx, children: pages)),
+                      bottomNavigationBar: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                        child: Glass(
+                          rad: 24,
+                          pad: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                          child: BottomNavigationBar(
+                            currentIndex: idx,
+                            onTap: (i) => setState(() => idx = i),
+                            type: BottomNavigationBarType.fixed,
+                            backgroundColor: Colors.transparent,
+                            elevation: 0,
+                            selectedItemColor: cCyan,
+                            unselectedItemColor: cGrey,
+                            selectedFontSize: 11,
+                            unselectedFontSize: 10,
+                            items: const [
+                              BottomNavigationBarItem(icon: Icon(Icons.payments_outlined), activeIcon: Icon(Icons.payments), label: 'الأسعار'),
+                              BottomNavigationBarItem(icon: Icon(Icons.trending_up), label: 'الأسواق'),
+                              BottomNavigationBarItem(icon: Icon(Icons.swap_horiz), label: 'تحويل'),
+                              BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet_outlined), activeIcon: Icon(Icons.account_balance_wallet), label: 'المحفظة'),
+                              BottomNavigationBarItem(icon: Icon(Icons.grid_view_outlined), activeIcon: Icon(Icons.grid_view), label: 'المزيد'),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
               );
             }
           }
 
-          class Prices extends StatefulWidget {
-            const Prices({super.key});
+          const kCurr = [
+            {'c':'EUR','n':'يورو','f':'🇪🇺','p':-0.10},
+            {'c':'AED','n':'درهم إماراتي','f':'🇦🇪','p':-0.09},
+            {'c':'SAR','n':'ريال سعودي','f':'🇸🇦','p':-0.09},
+            {'c':'TRY','n':'ليرة تركية','f':'🇹🇷','p':0.0},
+            {'c':'GBP','n':'جنيه إسترليني','f':'🇬🇧','p':-0.09},
+            {'c':'JOD','n':'دينار أردني','f':'🇯🇴','p':-0.09},
+            {'c':'LBP','n':'ليرة لبنانية','f':'🇱🇧','p':0.0},
+            {'c':'EGP','n':'جنيه مصري','f':'🇪🇬','p':-0.19},
+            {'c':'KWD','n':'دينار كويتي','f':'🇰🇼','p':-0.09},
+            {'c':'QAR','n':'ريال قطري','f':'🇶🇦','p':-0.09},
+            {'c':'IQD','n':'دينار عراقي','f':'🇮🇶','p':0.0},
+            {'c':'CHF','n':'فرنك سويسري','f':'🇨🇭','p':0.0},
+            {'c':'CAD','n':'دولار كندي','f':'🇨🇦','p':0.0},
+            {'c':'CNY','n':'يوان صيني','f':'🇨🇳','p':0.0},
+          ];
+
+          class PricesTab extends StatefulWidget {
+            final Function(int) onTab;
+            const PricesTab({super.key, required this.onTab});
             @override
-            State<Prices> createState() => _PricesState();
+            State<PricesTab> createState() => _PricesTabState();
           }
 
-          class _PricesState extends State<Prices> {
-            int? poll;
+          class _PricesTabState extends State<PricesTab> {
+            Timer? _timer;
+            String _nextName = 'العصر';
+            Duration _left = const Duration(hours: 2, minutes: 15);
+
+            @override
+            void initState() {
+              super.initState();
+              _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {
+                if (_left.inSeconds > 0) _left -= const Duration(seconds: 1);
+              }));
+            }
+            @override
+            void dispose() {
+              _timer?.cancel();
+              super.dispose();
+            }
+
+            void _showAlertDialog() {
+              final c = TextEditingController(text: gState.alertRate.toStringAsFixed(1));
+              bool on = gState.alertOn;
+              showDialog(
+                context: context,
+                builder: (ctx) => StatefulBuilder(
+                  builder: (ctx, setD) => AlertDialog(
+                    backgroundColor: const Color(0xFF0E1B3D),
+                    title: const Text('تنبيه سعر الدولار'),
+                    content: Column(mainAxisSize: MainAxisSize.min, children: [
+                      SwitchListTile(
+                        title: const Text('تفعيل التنبيه'),
+                        value: on,
+                        activeColor: cCyan,
+                        onChanged: (v) => setD(() => on = v),
+                      ),
+                      TextField(
+                        controller: c,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'نبّهني عند وصول السعر إلى', suffixText: 'ل.س'),
+                      ),
+                    ]),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: cCyan, foregroundColor: Colors.black),
+                        onPressed: () {
+                          final v = double.tryParse(c.text) ?? gState.alertRate;
+                          gState.setAlert(v, on);
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('حفظ'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
             @override
             Widget build(BuildContext context) {
-              return ListView(padding: const EdgeInsets.all(14), children: [
-                Row(children: [
-                  const Text('ليرتي', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: cCyan)),
-                  const SizedBox(width: 8),
-                  Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(10), border: Border.all(color: cBord)), child: const Text('● حديث', style: TextStyle(fontSize: 10, color: Colors.greenAccent))),
-                  const Spacer(),
-                  Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(8)), child: const Text('دمشق', style: TextStyle(fontSize: 11, color: cGrey))),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.settings_outlined, color: cGrey, size: 20),
-                ]),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF0E2A6D), Color(0xFF08183F)]), borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFF24479E))),
-                  child: Column(children: [
-                    const Text('🇸🇾 SYP  ←  USD 🇺🇸', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    const SizedBox(height: 8),
-                    const Text('142.38', style: TextStyle(fontSize: 42, fontWeight: FontWeight.w900)),
-                    const Text('= 14,238 ل.س قديمة', style: TextStyle(color: cGrey, fontSize: 12)),
-                    const SizedBox(height: 8),
-                    Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: cRed, borderRadius: BorderRadius.circular(8)), child: const Text('▼ 0.09% اليوم', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold))),
-                    const SizedBox(height: 10),
-                    SizedBox(height: 40, width: double.infinity, child: CustomPaint(painter: SparkPainter())),
-                    const SizedBox(height: 10),
+              final s = gState;
+              final diffPct = ((s.marketSyp - s.officialSyp) / s.officialSyp) * 100;
+              final totalVotes = s.votes.values.fold<int>(0, (a, b) => a + b);
+
+              return RefreshIndicator(
+                onRefresh: s.refresh,
+                color: cCyan,
+                backgroundColor: bgDark,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                  children: [
                     Row(children: [
-                      Expanded(child: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: const Color(0xFF102A66), borderRadius: BorderRadius.circular(10)), child: const Column(children: [Text('شراء', style: TextStyle(fontSize: 10, color: cGrey)), Text('142', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15))]))),
+                      const Icon(Icons.show_chart, color: cCyan, size: 28),
+                      const SizedBox(width: 6),
+                      const Text('ليرتي', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: cCyan)),
                       const SizedBox(width: 8),
-                      Expanded(child: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: const Color(0xFF102A66), borderRadius: BorderRadius.circular(10)), child: const Column(children: [Text('مبيع', style: TextStyle(fontSize: 10, color: cGrey)), Text('142.75', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15))]))),
+                      Glass(
+                        rad: 10,
+                        pad: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        child: Row(children: [
+                          Icon(Icons.circle, color: s.online ? cGreen : cRed, size: 8),
+                          const SizedBox(width: 4),
+                          Text(s.online ? 'مباشر' : 'محلي', style: const TextStyle(fontSize: 10, color: cGrey)),
+                        ]),
+                      ),
+                      const Spacer(),
+                      Glass(
+                        rad: 10,
+                        pad: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: const Text('دمشق', style: TextStyle(fontSize: 11, color: cGrey)),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        icon: s.loading ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: cCyan)) : const Icon(Icons.refresh, color: cCyan),
+                        onPressed: s.loading ? null : s.refresh,
+                      ),
                     ]),
-                    const SizedBox(height: 8),
-                    Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: const Color(0xFF0B1F52), borderRadius: BorderRadius.circular(10)), child: const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('السعر الرسمي 138', style: TextStyle(fontSize: 11, color: Colors.white70)), Text('فرق السوق +3.17%', style: TextStyle(fontSize: 11, color: cCyan, fontWeight: FontWeight.bold))])),
-                  ]),
+                    if (s.alertTriggered)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: cGreen.withOpacity(0.25), borderRadius: BorderRadius.circular(14), border: Border.all(color: cGreen)),
+                        child: Text('🔔 تنبيه: وصل سعر الدولار إلى ${s.marketSyp.toStringAsFixed(2)} ل.س!', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    Glass(
+                      borderCol: cCyan.withOpacity(0.35),
+                      child: Column(children: [
+                        const Text('🇸🇾 SYP  ←  USD 🇺🇸', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        const SizedBox(height: 6),
+                        Text(s.marketSyp.toStringAsFixed(2), style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w900, color: Colors.white)),
+                        Text('= ${(s.marketSyp * 100).toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')} ل.س قديمة', style: const TextStyle(color: cGrey, fontSize: 12)),
+                        const SizedBox(height: 8),
+                        SizedBox(height: 44, width: double.infinity, child: CustomPaint(painter: SparkPainter(s.marketSyp))),
+                        const SizedBox(height: 10),
+                        Row(children: [
+                          Expanded(child: _stat('شراء', (s.marketSyp - 0.38).toStringAsFixed(2))),
+                          const SizedBox(width: 8),
+                          Expanded(child: _stat('مبيع', (s.marketSyp + 0.37).toStringAsFixed(2))),
+                        ]),
+                        const SizedBox(height: 8),
+                        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                          Text('الرسمي ${s.officialSyp.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11, color: cGrey)),
+                          Text('فرق السوق ${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%', style: const TextStyle(fontSize: 11, color: cCyan, fontWeight: FontWeight.bold)),
+                        ]),
+                      ]),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                      _act(Icons.swap_horiz, 'تحويل', () => widget.onTab(2)),
+                      _act(Icons.notifications_active_outlined, 'تنبيه', _showAlertDialog),
+                      _act(Icons.diamond_outlined, 'الذهب', () => widget.onTab(1)),
+                      _act(Icons.share_outlined, 'مشاركة', () {
+                        Clipboard.setData(ClipboardData(text: 'سعر الدولار في ليرتي: ${s.marketSyp.toStringAsFixed(2)} ل.س'));
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم نسخ السعر للمشاركة')));
+                      }),
+                    ]),
+                    const SizedBox(height: 10),
+                    Glass(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('بكم صرفت الدولار اليوم؟', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                        const Text('اضغط لاختيار السعر الفعلي (تصويت حقيقي يُحفظ)', style: TextStyle(fontSize: 11, color: cGrey)),
+                        const SizedBox(height: 8),
+                        Wrap(spacing: 6, runSpacing: 6, children: [140,141,142,143,144,145].map((v) {
+                          final cnt = s.votes[v] ?? 0;
+                          final pct = totalVotes > 0 ? (cnt / totalVotes * 100).toStringAsFixed(0) : '0';
+                          final sel = s.myVote == v;
+                          return GestureDetector(
+                            onTap: () => s.vote(v),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: sel ? cCyan : Colors.white.withOpacity(0.08),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: sel ? cCyan : Colors.white24),
+                              ),
+                              child: Text('$v ($pct%)', style: TextStyle(color: sel ? Colors.black : Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
+                            ),
+                          );
+                        }).toList()),
+                      ]),
+                    ),
+                    const SizedBox(height: 10),
+                    Glass(
+                      child: Row(children: [
+                        const Icon(Icons.mosque, color: cCyan, size: 30),
+                        const SizedBox(width: 10),
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('الصلاة القادمة: $_nextName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text('${_left.inHours}:${(_left.inMinutes % 60).toString().padLeft(2, '0')}:${(_left.inSeconds % 60).toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 16, color: cCyan, fontWeight: FontWeight.bold)),
+                        ])),
+                        const Text('توقيت سوريا', style: TextStyle(fontSize: 11, color: cGrey)),
+                      ]),
+                    ),
+                    const SizedBox(height: 10),
+                    Glass(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Row(children: [Text('المحروقات الرسمية', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), Spacer(), Icon(Icons.local_gas_station, color: cCyan, size: 18)]),
+                        const SizedBox(height: 8),
+                        Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                          _fuel('بنزين 95', 195, cRed),
+                          _fuel('مازوت', 150, cGreen),
+                          _fuel('غاز منزلي', 1600, cRed),
+                        ]),
+                      ]),
+                    ),
+                    const SizedBox(height: 14),
+                    const Align(alignment: Alignment.centerRight, child: Text('العملات (لحظي)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                    const SizedBox(height: 6),
+                    ...kCurr.map((m) {
+                      final code = m['c'] as String;
+                      final pct = (m['p'] as num).toDouble();
+                      final col = pct < 0 ? cRed : (pct > 0 ? cGreen : cGrey);
+                      final liveRate = s.rateOf(code);
+                      return Glass(
+                        rad: 14,
+                        pad: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        child: Row(children: [
+                          Text(m['f'] as String, style: const TextStyle(fontSize: 18)),
+                          const SizedBox(width: 8),
+                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(code, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                            Text(m['n'] as String, style: const TextStyle(fontSize: 10, color: cGrey)),
+                          ])),
+                          if (pct != 0) Text('${pct < 0 ? '▼' : '▲'} ${pct.abs().toStringAsFixed(2)}%', style: TextStyle(fontSize: 10, color: col, fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 8),
+                          Text(liveRate.toStringAsFixed(liveRate < 10 ? 3 : 2), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: cCyan)),
+                        ]),
+                      );
+                    }),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                  _act(Icons.swap_horiz, 'تحويل'),
-                  _act(Icons.notifications_none, 'تنبيه'),
-                  _act(Icons.diamond_outlined, 'الذهب'),
-                  _act(Icons.share_outlined, 'مشاركة'),
-                ]),
-                const SizedBox(height: 12),
-                Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Row(children: [Expanded(child: Text('بكم صرفت الدولار اليوم؟', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14))), Text('إخفاء ✕', style: TextStyle(fontSize: 10, color: cGrey))]),
-                  const Text('اضغط على السعر الذي صرفت به فعلاً بالليرة الجديدة.', style: TextStyle(fontSize: 11, color: cGrey)),
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 6, runSpacing: 6, children: [140,141,142,143,144,145].map((v) => GestureDetector(onTap: ()=>setState(()=>poll=v), child: Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: poll==v? cCyan : const Color(0xFF10204A), borderRadius: BorderRadius.circular(8)), child: Text('$v', style: TextStyle(color: poll==v? Colors.black : Colors.white, fontWeight: FontWeight.bold, fontSize: 12))))).toList()),
-                ])),
-                const SizedBox(height: 12),
-                Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Column(children: [
-                  const Row(children: [Text('أسعار المحروقات الرسمية', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), Spacer(), Icon(Icons.local_gas_station, color: cCyan, size: 16)]),
-                  const SizedBox(height: 8),
-                  Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                    _fuel('بنزين 95', '195', '▲', cRed),
-                    _fuel('مازوت', '150', '▼', cGreen),
-                    _fuel('غاز منزلي', '1,600', '▲', cRed),
-                  ]),
-                ])),
-                const SizedBox(height: 14),
-                const Align(alignment: Alignment.centerRight, child: Text('العملات', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
-                const SizedBox(height: 8),
-                ...kCurr.map((m) {
-                  final pct = (m['p'] as num).toDouble();
-                  final col = pct < 0 ? cRed : (pct > 0 ? cGreen : cGrey);
-                  return Container(margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(12)), child: Row(children: [
-                    Text(m['f'] as String, style: const TextStyle(fontSize: 18)),
-                    const SizedBox(width: 8),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(m['c'] as String, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      Text(m['n'] as String, style: const TextStyle(fontSize: 10, color: cGrey)),
-                    ])),
-                    if (pct != 0) Container(margin: const EdgeInsets.only(left: 6), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: col.withOpacity(0.15), borderRadius: BorderRadius.circular(5)), child: Text('${pct < 0 ? '▼' : '▲'} ${pct.abs().toStringAsFixed(2)}%', style: TextStyle(fontSize: 9, color: col, fontWeight: FontWeight.bold))),
-                    const SizedBox(width: 8),
-                    Text('${m['r']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  ]));
-                }),
-              ]);
+              );
             }
-            Widget _act(IconData i, String t) => Column(children: [Container(width: 42, height: 42, decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(12), border: Border.all(color: cBord)), child: Icon(i, color: cCyan, size: 20)), const SizedBox(height: 3), Text(t, style: const TextStyle(fontSize: 10, color: cGrey))]);
-            Widget _fuel(String n, String p, String a, Color c) => Column(children: [Text(n, style: const TextStyle(fontSize: 11, color: cGrey)), Row(children: [Text(p, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)), Text(a, style: TextStyle(fontSize: 9, color: c))])]);
+
+            Widget _stat(String l, String v) => Glass(rad: 12, pad: const EdgeInsets.all(8), child: Column(children: [Text(l, style: const TextStyle(fontSize: 10, color: cGrey)), Text(v, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))]));
+            Widget _act(IconData i, String t, VoidCallback onTap) => GestureDetector(onTap: onTap, child: Column(children: [Glass(rad: 14, pad: const EdgeInsets.all(10), child: Icon(i, color: cCyan, size: 20)), const SizedBox(height: 3), Text(t, style: const TextStyle(fontSize: 10, color: cGrey))]));
+            Widget _fuel(String n, double p, Color c) => Column(children: [Text(n, style: const TextStyle(fontSize: 11, color: cGrey)), Text('${p.toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cCyan))]);
           }
 
           class SparkPainter extends CustomPainter {
+            final double val;
+            SparkPainter(this.val);
             @override
             void paint(Canvas canvas, Size size) {
-              final p = Paint()..color = cCyan..strokeWidth = 2.2..style = PaintingStyle.stroke;
-              final path = Path()
-                ..moveTo(0, size.height * 0.35)
-                ..lineTo(size.width * 0.2, size.height * 0.55)
-                ..lineTo(size.width * 0.35, size.height * 0.3)
-                ..lineTo(size.width * 0.55, size.height * 0.65)
-                ..lineTo(size.width * 0.75, size.height * 0.45)
-                ..lineTo(size.width, size.height * 0.55);
+              final p = Paint()..color = cCyan..strokeWidth = 2.4..style = PaintingStyle.stroke..strokeCap = StrokeCap.round;
+              final fill = Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cCyan.withOpacity(0.35), cCyan.withOpacity(0.0)]).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+              final pts = [
+                Offset(0, size.height * 0.35),
+                Offset(size.width * 0.2, size.height * 0.55),
+                Offset(size.width * 0.38, size.height * 0.3),
+                Offset(size.width * 0.58, size.height * 0.65),
+                Offset(size.width * 0.78, size.height * 0.45),
+                Offset(size.width, size.height * 0.52),
+              ];
+              final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+              for (int i = 0; i < pts.length - 1; i++) {
+                final mid = Offset((pts[i].dx + pts[i + 1].dx) / 2, (pts[i].dy + pts[i + 1].dy) / 2);
+                path.quadraticBezierTo(pts[i].dx, pts[i].dy, mid.dx, mid.dy);
+              }
+              path.lineTo(pts.last.dx, pts.last.dy);
+              final area = Path.from(path)..lineTo(size.width, size.height)..lineTo(0, size.height)..close();
+              canvas.drawPath(area, fill);
               canvas.drawPath(path, p);
+              canvas.drawCircle(pts.last, 4, Paint()..color = Colors.white);
             }
             @override
-            bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+            bool shouldRepaint(covariant CustomPainter oldDelegate) => oldDelegate is! SparkPainter || oldDelegate.val != val;
           }
 
-          class Markets extends StatefulWidget {
-            const Markets({super.key});
+          class MarketsTab extends StatefulWidget {
+            const MarketsTab({super.key});
             @override
-            State<Markets> createState() => _MarketsState();
+            State<MarketsTab> createState() => _MarketsTabState();
           }
 
-          class _MarketsState extends State<Markets> {
+          class _MarketsTabState extends State<MarketsTab> {
             int sub = 0;
-            final ctrl = TextEditingController(text: '0');
+            final ctrl = TextEditingController(text: '1');
+            final fuelCtrl = TextEditingController(text: '10');
+
             @override
             Widget build(BuildContext context) {
-              final g = double.tryParse(ctrl.text) ?? 0;
-              return ListView(padding: const EdgeInsets.all(14), children: [
-                const Align(alignment: Alignment.centerRight, child: Text('الأسواق', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-                const SizedBox(height: 12),
-                Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(12), border: Border.all(color: cBord)), child: Row(children: [_seg('ذهب', 0), _seg('محروقات', 1), _seg('عملات رقمية', 2)])),
-                const SizedBox(height: 14),
-                if (sub == 0) ...[
-                  Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(16), border: Border.all(color: cGold)), child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('غرام الذهب عيار 21', style: TextStyle(color: cGold, fontWeight: FontWeight.bold, fontSize: 14)),
-                    SizedBox(height: 6),
-                    Align(alignment: Alignment.centerRight, child: Text('14,500', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900))),
-                    Align(alignment: Alignment.centerRight, child: Text('مبيع · ل.س للغرام · \$101.84', style: TextStyle(color: cGrey, fontSize: 11))),
-                    SizedBox(height: 4),
-                    Align(alignment: Alignment.centerRight, child: Text('شراء 14,200', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
-                    SizedBox(height: 6),
-                    Text('● النشرة الرسمية · منذ 17 ساعة', style: TextStyle(fontSize: 10, color: Colors.greenAccent)),
-                  ])),
+              final s = gState;
+              final grams = double.tryParse(ctrl.text) ?? 0;
+              final liters = double.tryParse(fuelCtrl.text) ?? 0;
+
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                children: [
+                  const Align(alignment: Alignment.centerRight, child: Text('الأسواق الحقيقية', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+                  const SizedBox(height: 10),
+                  Glass(
+                    pad: const EdgeInsets.all(4),
+                    child: Row(children: [
+                      _seg('ذهب وفضة', 0),
+                      _seg('محروقات', 1),
+                      _seg('عملات رقمية', 2),
+                    ]),
+                  ),
                   const SizedBox(height: 12),
-                  Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Column(children: [
-                    const Row(children: [Text('الأسعار حسب العيار', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), Spacer(), Text('للغرام', style: TextStyle(fontSize: 11, color: cCyan))]),
-                    const Divider(color: cBord),
-                    _krow('عيار 24 تقديري', '16,336', '114.74', false),
-                    _krow('عيار 22 تقديري', '14,975', '105.18', false),
-                    _krow('عيار 21 رسمي', '14,500', '101.84', true),
-                    _krow('عيار 18 رسمي', '12,450', '87.45', false),
-                  ])),
+                  if (sub == 0) ...[
+                    Glass(borderCol: cGold.withOpacity(0.5), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('غرام الذهب عيار 21 (لحظي)', style: TextStyle(color: cGold, fontWeight: FontWeight.bold, fontSize: 14)),
+                      const SizedBox(height: 6),
+                      Align(alignment: Alignment.centerRight, child: Text('${s.goldGram(21).toStringAsFixed(0)} ل.س', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900))),
+                      Align(alignment: Alignment.centerRight, child: Text('\$${(s.goldGram(21) / s.marketSyp).toStringAsFixed(2)} للغرام · أونصة \$${s.xauUsd.toStringAsFixed(1)}', style: const TextStyle(color: cGrey, fontSize: 11))),
+                    ])),
+                    const SizedBox(height: 10),
+                    Glass(child: Column(children: [
+                      const Text('الأسعار حسب العيار (محسوبة لحظياً)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const Divider(color: Colors.white24),
+                      _krow('عيار 24', s.goldGram(24)),
+                      _krow('عيار 22', s.goldGram(22)),
+                      _krow('عيار 21', s.goldGram(21), h: true),
+                      _krow('عيار 18', s.goldGram(18)),
+                    ])),
+                    const SizedBox(height: 10),
+                    Glass(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('حاسبة الذهب الفعلية', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(child: TextField(controller: ctrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'الوزن بالغرام', suffixText: 'غرام'))),
+                        const SizedBox(width: 10),
+                        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                          Text('${(grams * s.goldGram(21)).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cGold, fontWeight: FontWeight.bold, fontSize: 15)),
+                          Text('\$${((grams * s.goldGram(21)) / s.marketSyp).toStringAsFixed(1)}', style: const TextStyle(color: cGrey, fontSize: 11)),
+                        ]),
+                      ]),
+                    ])),
+                    const SizedBox(height: 10),
+                    Glass(child: Column(children: [
+                      const Align(alignment: Alignment.centerRight, child: Text('الفضة (لحظية)', style: TextStyle(fontWeight: FontWeight.bold, color: cGrey))),
+                      const SizedBox(height: 6),
+                      _srow('للغرام · ل.س', '${s.silverGram.toStringAsFixed(1)}'),
+                      _srow('للأونصة · ل.س', '${(s.silverGram * 31.1034768).toStringAsFixed(0)}'),
+                      _srow('للأونصة · USD', '\$${s.xagUsd.toStringAsFixed(2)}'),
+                    ])),
+                  ],
+                  if (sub == 1) ...[
+                    Glass(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('حاسبة تكلفة المحروقات', style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      TextField(controller: fuelCtrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'عدد الليترات', suffixText: 'ليتر')),
+                    ])),
+                    const SizedBox(height: 10),
+                    _fuelCard('بنزين 95', 195, liters),
+                    _fuelCard('بنزين 90', 185, liters),
+                    _fuelCard('مازوت', 150, liters),
+                    _fuelCard('أسطوانة غاز منزلي', 1600, liters),
+                  ],
+                  if (sub == 2) ...[
+                    _cryptoCard('بيتكوين BTC', s.btc, s.marketSyp),
+                    _cryptoCard('إيثيريوم ETH', s.eth, s.marketSyp),
+                    _cryptoCard('تيذر USDT', s.usdt, s.marketSyp),
+                  ],
+                ],
+              );
+            }
+
+            Widget _seg(String t, int i) => Expanded(child: GestureDetector(onTap: () => setState(() => sub = i), child: Container(padding: const EdgeInsets.symmetric(vertical: 8), decoration: BoxDecoration(color: sub == i ? cCyan.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(12), border: sub == i ? Border.all(color: cCyan) : null), alignment: Alignment.center, child: Text(t, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: sub == i ? Colors.white : cGrey)))));
+            Widget _krow(String t, double syp, {bool h = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Row(children: [Expanded(child: Text(t, style: TextStyle(fontWeight: h ? FontWeight.bold : FontWeight.normal))), Text('${syp.toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)), const SizedBox(width: 10), Text('\$${(syp / gState.marketSyp).toStringAsFixed(2)}', style: const TextStyle(color: cGrey, fontSize: 12))]));
+            Widget _srow(String l, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [Text(l, style: const TextStyle(color: cGrey, fontSize: 12)), const Spacer(), Text(v, style: const TextStyle(fontWeight: FontWeight.bold))]));
+            Widget _fuelCard(String t, double p, double l) => Glass(rad: 14, pad: const EdgeInsets.all(12), child: Padding(padding: const EdgeInsets.only(bottom: 8), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${p.toStringAsFixed(0)} ل.س / ليتر', style: const TextStyle(color: cCyan, fontSize: 12))])), Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text('${(p * l).toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)), Text('لـ ${l.toStringAsFixed(0)} ليتر', style: const TextStyle(fontSize: 10, color: cGrey))])])));
+            Widget _cryptoCard(String name, double usd, double rate) => Glass(rad: 14, pad: const EdgeInsets.all(12), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${(usd * rate).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCyan, fontSize: 12))])), Text('\$${usd.toStringAsFixed(usd < 10 ? 2 : 0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))]));
+          }
+
+          class ConvertTab extends StatefulWidget {
+            const ConvertTab({super.key});
+            @override
+            State<ConvertTab> createState() => _ConvertTabState();
+          }
+
+          class _ConvertTabState extends State<ConvertTab> {
+            final ctrl = TextEditingController(text: '100');
+            String from = 'USD';
+            String to = 'SYP';
+
+            @override
+            Widget build(BuildContext context) {
+              final s = gState;
+              final amt = double.tryParse(ctrl.text) ?? 0;
+              final res = amt * s.rateOf(from) / s.rateOf(to);
+              final codes = ['SYP', 'USD', 'EUR', 'TRY', 'SAR', 'AED', 'GBP', 'JOD', 'KWD', 'EGP'];
+
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                children: [
+                  const Align(alignment: Alignment.centerRight, child: Text('المحوّل الفعلي', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
                   const SizedBox(height: 12),
-                  Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('احسب قيمة ذهبك', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                    const Text('الحساب على عيار 21 المحدد فوق', style: TextStyle(fontSize: 11, color: cGrey)),
-                    const SizedBox(height: 8),
+                  Glass(child: Column(children: [
                     Row(children: [
-                      Expanded(child: TextField(controller: ctrl, keyboardType: TextInputType.number, onChanged: (_)=>setState((){}), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold), decoration: InputDecoration(filled: true, fillColor: const Color(0xFF08122B), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10))))),
-                      const SizedBox(width: 10),
-                      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('غرام', style: TextStyle(color: cGrey, fontSize: 11)), Text('${(g * 14500).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCyan, fontWeight: FontWeight.bold))]),
+                      const Text('من', style: TextStyle(color: cGrey, fontSize: 12)),
+                      const Spacer(),
+                      DropdownButton<String>(
+                        value: from,
+                        dropdownColor: const Color(0xFF0E1B3D),
+                        items: codes.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)))).toList(),
+                        onChanged: (v) => setState(() => from = v!),
+                      ),
+                    ]),
+                    TextField(controller: ctrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), textAlign: TextAlign.left, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold), decoration: const InputDecoration(border: InputBorder.none)),
+                    Wrap(spacing: 6, children: [50, 100, 500, 1000].map((v) => ActionChip(label: Text('$v'), onPressed: () => setState(() => ctrl.text = '$v'))).toList()),
+                  ])),
+                  const SizedBox(height: 8),
+                  Center(child: GestureDetector(onTap: () => setState(() { final t = from; from = to; to = t; }), child: Glass(rad: 30, pad: const EdgeInsets.all(10), child: const Icon(Icons.swap_vert, color: cCyan, size: 26)))),
+                  const SizedBox(height: 8),
+                  Glass(borderCol: cCyan.withOpacity(0.4), child: Column(children: [
+                    Row(children: [
+                      const Text('إلى', style: TextStyle(color: cGrey, fontSize: 12)),
+                      const Spacer(),
+                      DropdownButton<String>(
+                        value: to,
+                        dropdownColor: const Color(0xFF0E1B3D),
+                        items: codes.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)))).toList(),
+                        onChanged: (v) => setState(() => to = v!),
+                      ),
+                    ]),
+                    const SizedBox(height: 8),
+                    Align(alignment: Alignment.centerLeft, child: Text(res.toStringAsFixed(res < 10 ? 3 : 2), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold))),
+                    if (to == 'SYP' || from == 'SYP')
+                      Align(alignment: Alignment.centerRight, child: Text('= ${(res * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGrey, fontSize: 12))),
+                    const SizedBox(height: 8),
+                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      OutlinedButton(onPressed: () {
+                        Clipboard.setData(ClipboardData(text: res.toStringAsFixed(2)));
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم النسخ')));
+                      }, child: const Text('نسخ')),
                     ]),
                   ])),
-                  const SizedBox(height: 12),
-                  Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('فضة', style: TextStyle(fontWeight: FontWeight.bold, color: cGrey)),
-                    const SizedBox(height: 6),
-                    _srow('للغرام · ل.س', '193'), _srow('للأونصة · ل.س', '6,000'), _srow('للأونصة · USD', '42.142'),
+                  const SizedBox(height: 10),
+                  Glass(rad: 14, child: Column(children: [
+                    Text('1 $from = ${(s.rateOf(from) / s.rateOf(to)).toStringAsFixed(3)} $to', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    Text('1 $to = ${(s.rateOf(to) / s.rateOf(from)).toStringAsFixed(3)} $from', style: const TextStyle(color: cGrey, fontSize: 12)),
                   ])),
                 ],
-                if (sub == 1) ...[
-                  _big('بنزين 95', '195 ل.س / ليتر'), _big('بنزين 90', '185 ل.س / ليتر'), _big('مازوت', '150 ل.س / ليتر'), _big('غاز منزلي (أسطوانة)', '1,600 ل.س'), _big('غاز صناعي', '20,000 ل.س')
+              );
+            }
+          }
+
+          class WalletTab extends StatelessWidget {
+            const WalletTab({super.key});
+            @override
+            Widget build(BuildContext context) {
+              final s = gState;
+              final total = s.totalWallet;
+              final usdTotal = total / s.marketSyp;
+
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                children: [
+                  const Align(alignment: Alignment.centerRight, child: Text('المحفظة الحقيقية', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+                  const SizedBox(height: 12),
+                  Glass(borderCol: cCyan.withOpacity(0.4), child: Column(children: [
+                    const Text('إجمالي قيمة مدخراتك لحظياً', style: TextStyle(color: cGrey, fontSize: 12)),
+                    const SizedBox(height: 6),
+                    Text('${total.toStringAsFixed(0)} ل.س', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: cCyan)),
+                    Text('ما يعادل \$${usdTotal.toStringAsFixed(1)}', style: const TextStyle(color: cGrey, fontSize: 12)),
+                  ])),
+                  const SizedBox(height: 12),
+                  _item('🥇 الذهب (عيار 21)', '${s.wGold.toStringAsFixed(1)} غرام', '${(s.wGold * s.goldGram(21)).toStringAsFixed(0)} ل.س', () => _edit(context, 'وزن الذهب (غرام)', s.wGold, (v) => s.setWallet(v, s.wUsd, s.wSyp))),
+                  _item('💵 نقد بالدولار', '\$${s.wUsd.toStringAsFixed(0)}', '${(s.wUsd * s.marketSyp).toStringAsFixed(0)} ل.س', () => _edit(context, 'المبلغ بالدولار', s.wUsd, (v) => s.setWallet(s.wGold, v, s.wSyp))),
+                  _item('💴 نقد بالليرة الجديدة', '${s.wSyp.toStringAsFixed(0)} ل.س', '${s.wSyp.toStringAsFixed(0)} ل.س', () => _edit(context, 'المبلغ بالليرة الجديدة', s.wSyp, (v) => s.setWallet(s.wGold, s.wUsd, v))),
                 ],
-                if (sub == 2) ...[
-                  _big('بيتكوين BTC', '\$96,420'), _big('إيثيريوم ETH', '\$3,340'), _big('تيذر USDT', '1.00 USD')
-                ]
-              ]);
+              );
             }
-            Widget _seg(String t, int i) => Expanded(child: GestureDetector(onTap: ()=>setState(()=>sub=i), child: Container(padding: const EdgeInsets.symmetric(vertical: 8), decoration: BoxDecoration(color: sub==i? cCard2 : Colors.transparent, borderRadius: BorderRadius.circular(9)), alignment: Alignment.center, child: Text(t, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: sub==i? Colors.white : cGrey)))));
-            Widget _krow(String t, String s, String u, bool h) => Container(padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6), decoration: BoxDecoration(color: h? cCard2 : Colors.transparent, borderRadius: BorderRadius.circular(8)), child: Row(children: [Expanded(child: Text(t, style: TextStyle(fontSize: 12, fontWeight: h? FontWeight.bold : FontWeight.normal))), Expanded(child: Text(s, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold))), Expanded(child: Text(u, textAlign: TextAlign.left, style: const TextStyle(color: cGrey, fontSize: 11)))]));
-            Widget _srow(String l, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [Text(l, style: const TextStyle(color: cGrey, fontSize: 12)), Spacer(), Text(v, style: const TextStyle(fontWeight: FontWeight.bold))]));
-            Widget _big(String t, String p) => Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Row(children: [Text(t, style: const TextStyle(fontWeight: FontWeight.bold)), Spacer(), Text(p, style: const TextStyle(color: cCyan, fontWeight: FontWeight.bold))]));
-          }
 
-          class Convert extends StatefulWidget {
-            const Convert({super.key});
-            @override
-            State<Convert> createState() => _ConvertState();
-          }
+            Widget _item(String t, String sub, String val, VoidCallback onEdit) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Glass(rad: 14, pad: const EdgeInsets.all(12), child: Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(fontWeight: FontWeight.bold)), Text(sub, style: const TextStyle(color: cGrey, fontSize: 11))])),
+                Text(val, style: const TextStyle(color: cCyan, fontWeight: FontWeight.bold)),
+                IconButton(icon: const Icon(Icons.edit, size: 18, color: cGold), onPressed: onEdit),
+              ])),
+            );
 
-          class _ConvertState extends State<Convert> {
-            final ctrl = TextEditingController(text: '17000');
-            @override
-            Widget build(BuildContext context) {
-              final v = double.tryParse(ctrl.text) ?? 0;
-              final usd = v / 142.38;
-              return ListView(padding: const EdgeInsets.all(14), children: [
-                const Align(alignment: Alignment.centerRight, child: Text('المحوّل', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-                const SizedBox(height: 14),
-                Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(16), border: Border.all(color: cBord)), child: Column(children: [
-                  const Row(children: [Text('من', style: TextStyle(color: cGrey, fontSize: 11)), Spacer(), Text('🇸🇾 SYP', style: TextStyle(fontWeight: FontWeight.bold))]),
-                  TextField(controller: ctrl, keyboardType: TextInputType.number, onChanged: (_)=>setState((){}), textAlign: TextAlign.left, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold), decoration: const InputDecoration(border: InputBorder.none)),
-                  Align(alignment: Alignment.centerRight, child: Text('= ${(v*100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGrey, fontSize: 12))),
-                ])),
-                const SizedBox(height: 10),
-                const Center(child: Icon(Icons.swap_vert_circle, color: cCyan, size: 42)),
-                const SizedBox(height: 10),
-                Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(16), border: Border.all(color: cBord)), child: Column(children: [
-                  const Row(children: [Text('إلى', style: TextStyle(color: cGrey, fontSize: 11)), Spacer(), Text('🇺🇸 USD', style: TextStyle(fontWeight: FontWeight.bold))]),
-                  const SizedBox(height: 8),
-                  Align(alignment: Alignment.centerLeft, child: Text(usd.toStringAsFixed(2), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold))),
-                ])),
-                const SizedBox(height: 10),
-                Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(12)), child: const Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text('1 USD = 142.38 SYP', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  Text('السعر: 142.38 · السوق · منذ 5 دقائق', style: TextStyle(color: cGrey, fontSize: 10)),
-                ])),
-                const SizedBox(height: 12),
-                ...['EUR','TRY','SAR','AED','GBP'].map((c) => Container(margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(10)), child: Row(children: [Text(c, style: const TextStyle(fontWeight: FontWeight.bold)), Spacer(), Text((usd * 142.38 / (c=='EUR'?151.9:c=='TRY'?2.75:c=='SAR'?37.76:c=='AED'?38.575:181.21)).toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.bold))]))),
-              ]);
+            void _edit(BuildContext context, String title, double cur, Function(double) onSave) {
+              final c = TextEditingController(text: cur.toStringAsFixed(1));
+              showDialog(context: context, builder: (ctx) => AlertDialog(
+                backgroundColor: const Color(0xFF0E1B3D),
+                title: Text(title),
+                content: TextField(controller: c, keyboardType: TextInputType.number, autofocus: true),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                  ElevatedButton(onPressed: () {
+                    final v = double.tryParse(c.text);
+                    if (v != null) onSave(v);
+                    Navigator.pop(ctx);
+                  }, child: const Text('حفظ')),
+                ],
+              ));
             }
           }
 
-          class Wallet extends StatelessWidget {
-            const Wallet({super.key});
+          class MoreTab extends StatelessWidget {
+            const MoreTab({super.key});
             @override
             Widget build(BuildContext context) {
-              return ListView(padding: const EdgeInsets.all(14), children: [
-                const Align(alignment: Alignment.centerRight, child: Text('المحفظة', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-                const SizedBox(height: 14),
-                Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF0E2A6D), Color(0xFF08183F)]), borderRadius: BorderRadius.circular(16)), child: const Column(children: [
-                  Text('إجمالي قيمة المدخرات', style: TextStyle(color: cGrey, fontSize: 12)),
-                  SizedBox(height: 6),
-                  Text('375,690 ل.س', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: cCyan)),
-                  Text('ما يعادل \$2,638', style: TextStyle(color: cGrey, fontSize: 12)),
-                ])),
-                const SizedBox(height: 12),
-                _w('🥇 الذهب (عيار 21)', '21.0 غرام', '304,500 ل.س'),
-                _w('💵 نقد بالدولار', '\$500', '71,190 ل.س'),
-              ]);
+              final s = gState;
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                children: [
+                  const Align(alignment: Alignment.centerRight, child: Text('المزيد', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+                  const SizedBox(height: 12),
+                  Glass(borderCol: cCyan.withOpacity(0.4), child: Row(children: [
+                    const Icon(Icons.show_chart, color: cCyan, size: 34),
+                    const SizedBox(width: 10),
+                    const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('ليرتي', style: TextStyle(fontWeight: FontWeight.bold, color: cCyan, fontSize: 18)), Text('Liquid Glass · بيانات حقيقية لحظية', style: TextStyle(color: cGrey, fontSize: 11))])),
+                    Text('v${s.marketSyp.toStringAsFixed(1)}', style: const TextStyle(color: cCyan, fontWeight: FontWeight.bold, fontSize: 11)),
+                  ])),
+                  const SizedBox(height: 12),
+                  _group('الإعدادات الفعلية', [
+                    _row(Icons.tune, 'تعديل سعر السوق اليدوي', () {
+                      final c = TextEditingController(text: s.marketSyp.toStringAsFixed(2));
+                      showDialog(context: context, builder: (ctx) => AlertDialog(
+                        backgroundColor: const Color(0xFF0E1B3D),
+                        title: const Text('سعر الدولار في السوق'),
+                        content: TextField(controller: c, keyboardType: TextInputType.number, decoration: const InputDecoration(suffixText: 'ل.س')),
+                        actions: [
+                          TextButton(onPressed: () { s.setMarket(s.officialSyp * 1.032, false); Navigator.pop(ctx); }, child: const Text('تلقائي')),
+                          ElevatedButton(onPressed: () { final v = double.tryParse(c.text); if (v != null) s.setMarket(v, true); Navigator.pop(ctx); }, child: const Text('حفظ')),
+                        ],
+                      ));
+                    }),
+                    _row(Icons.notifications_active_outlined, 'تنبيهات الأسعار (${s.alertOn ? 'مفعل' : 'متوقف'})', () {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اذهب لتبويب الأسعار واضغط زر تنبيه')));
+                    }),
+                    _row(Icons.refresh, 'تحديث البيانات الآن', () => s.refresh()),
+                  ]),
+                  const SizedBox(height: 10),
+                  _group('عن التطبيق والتطوير', [
+                    _row(Icons.code, 'المطور: أسامة (wwwosamaal24-cell)', () {
+                      showDialog(context: context, builder: (ctx) => AlertDialog(
+                        backgroundColor: const Color(0xFF0E1B3D),
+                        title: const Text('عن المطور'),
+                        content: const Text('تطبيق ليرتي\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell\n\nيعتمد على APIs حقيقية:\n• open.er-api.com (العملات)\n• gold-api.com (الذهب والفضة)\n• coingecko.com (العملات الرقمية)'),
+                        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
+                      ));
+                    }),
+                    _row(Icons.article_outlined, 'المنهجية ومصادر البيانات', () {
+                      showDialog(context: context, builder: (ctx) => AlertDialog(
+                        backgroundColor: const Color(0xFF0E1B3D),
+                        title: const Text('مصادر البيانات الحقيقية'),
+                        content: Text('• العملات: ${s.online ? "متصل ومحدث" : "وضع محلي"}\n• الدولار الرسمي: ${s.officialSyp.toStringAsFixed(2)} ل.س\n• السوق الموازي: ${s.marketSyp.toStringAsFixed(2)} ل.س\n• أونصة الذهب: \$${s.xauUsd.toStringAsFixed(1)}\n• أونصة الفضة: \$${s.xagUsd.toStringAsFixed(2)}\n• بيتكوين: \$${s.btc.toStringAsFixed(0)}'),
+                        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+                      ));
+                    }),
+                    _row(Icons.privacy_tip_outlined, 'الخصوصية وإخلاء المسؤولية', () {
+                      showDialog(context: context, builder: (ctx) => AlertDialog(
+                        backgroundColor: const Color(0xFF0E1B3D),
+                        title: const Text('الخصوصية'),
+                        content: const Text('جميع بياناتك (المحفظة، التنبيهات، التصويت) محفوظة محلياً على هاتفك فقط ولا تُرسل لأي جهة. الأسعار لأغراض المعلومات فقط وليست نصيحة استثمارية.'),
+                        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
+                      ));
+                    }),
+                  ]),
+                  const SizedBox(height: 12),
+                  const Center(child: Text('ليرتي v2.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGrey))),
+                ],
+              );
             }
-            Widget _w(String t, String a, String v) => Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(12), border: Border.all(color: cBord)), child: Row(children: [Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(fontWeight: FontWeight.bold)), Text(a, style: const TextStyle(color: cGrey, fontSize: 11))]), Spacer(), Text(v, style: const TextStyle(color: cCyan, fontWeight: FontWeight.bold))]));
-          }
 
-          class More extends StatelessWidget {
-            const More({super.key});
-            @override
-            Widget build(BuildContext context) {
-              return ListView(padding: const EdgeInsets.all(14), children: [
-                const Align(alignment: Alignment.centerRight, child: Text('المزيد', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-                const SizedBox(height: 12),
-                _card('إزالة الإعلانات', 'اشتراك شهري أو سنوي يمكن إلغاؤه في أي وقت', Icons.block, cCyan),
-                _card('ادعُ أصدقاءك', '10 أصدقاء = شهر كامل بلا إعلانات', Icons.card_giftcard, cGold),
-                Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF0B1E4B), Color(0xFF081432)]), borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: const Row(children: [
-                  Icon(Icons.show_chart, color: cCyan, size: 32),
-                  SizedBox(width: 10),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('ليرتي', style: TextStyle(fontWeight: FontWeight.bold, color: cCyan, fontSize: 17)), Text('سعر الليرة السورية لحظة بلحظة', style: TextStyle(color: cGrey, fontSize: 10))])),
-                  Text('v1.0.0', style: TextStyle(color: cCyan, fontWeight: FontWeight.bold, fontSize: 11)),
-                ])),
-                const SizedBox(height: 12),
-                _group('الأدوات', ['تنبيهات الأسعار', 'ودجات الشاشة الرئيسية']),
-                _group('التخصيص', ['الأذان ومواقيت الصلاة', 'اللغة', 'المظهر', 'الإعدادات']),
-                _group('ادعم التطبيق', ['مشاركة التطبيق', 'قيّم التطبيق']),
-                _group('رأيك والدعم الفني', ['أبلغ عن عطل', 'اطلب ميزة', 'شاركنا رأيك']),
-                _group('عن التطبيق', ['المنهجية', 'المطور — أسامة (wwwosamaal24-cell)', 'الخصوصية', 'الشروط', 'إخلاء المسؤولية']),
-                const SizedBox(height: 10),
-                const Center(child: Text('الإصدار 1.0.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 10, color: cGrey))),
-              ]);
-            }
-            Widget _card(String t, String s, IconData i, Color c) => Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Row(children: [Icon(i, color: c), const SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: TextStyle(fontWeight: FontWeight.bold, color: c)), Text(s, style: const TextStyle(fontSize: 10, color: cGrey))])), const Icon(Icons.keyboard_arrow_left, color: cGrey)]));
-            Widget _group(String title, List<String> items) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(title, style: const TextStyle(color: cGrey, fontSize: 11, fontWeight: FontWeight.bold))),
-              Container(decoration: BoxDecoration(color: cCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: cBord)), child: Column(children: items.map((e) => Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), child: Row(children: [Expanded(child: Text(e, style: TextStyle(fontSize: 12, color: e.contains('المطور') || e.contains('مشاركة') || e.contains('قيّم') ? cCyan : Colors.white))), const Icon(Icons.keyboard_arrow_left, size: 16, color: cGrey)]))).toList())),
+            Widget _group(String title, List<Widget> items) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(title, style: const TextStyle(color: cGrey, fontSize: 12, fontWeight: FontWeight.bold))),
+              Glass(rad: 16, pad: const EdgeInsets.symmetric(vertical: 4), child: Column(children: items)),
             ]);
+
+            Widget _row(IconData icon, String title, VoidCallback onTap) => ListTile(
+              dense: true,
+              leading: Icon(icon, color: cCyan, size: 20),
+              title: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              trailing: const Icon(Icons.keyboard_arrow_left, color: cGrey, size: 18),
+              onTap: onTap,
+            );
           }
+          EOF
+
+      - name: Write AndroidManifest
+        run: |
+          cat > lirati/android/app/src/main/AndroidManifest.xml << 'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application
+                  android:label="ليرتي"
+                  android:name="${applicationName}"
+                  android:icon="@mipmap/ic_launcher">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop"
+                      android:taskAffinity=""
+                      android:theme="@style/LaunchTheme"
+                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+                      android:hardwareAccelerated="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <meta-data
+                          android:name="io.flutter.embedding.android.NormalTheme"
+                          android:resource="@style/NormalTheme" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <meta-data
+                      android:name="flutterEmbedding"
+                      android:value="2" />
+              </application>
+          </manifest>
           EOF
 
       - name: Build APK

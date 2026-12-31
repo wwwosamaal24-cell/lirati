@@ -24,23 +24,42 @@ jobs:
       - name: Create Flutter project
         run: flutter create --org com.osama.lirati --project-name lirati lirati
 
-      - name: Update Kotlin version in Gradle files
+      - name: Fix Kotlin and Gradle config
         run: |
-          cd lirati/android
-          # تحديث إصدار Kotlin في settings.gradle
-          sed -i 's/id "org.jetbrains.kotlin.android" version ".*"/id "org.jetbrains.kotlin.android" version "2.0.0"/' settings.gradle
-          # تحديث إصدار Kotlin في build.gradle
-          sed -i 's/ext.kotlin_version = .*/ext.kotlin_version = "2.0.0"/' build.gradle
-          # التأكد من أن ملف app/build.gradle يستخدم إصدار Kotlin الصحيح
-          sed -i 's/kotlin_version = .*/kotlin_version = "2.0.0"/' app/build.gradle
+          python3 - << 'PY'
+          import re
+          p = 'lirati/android/settings.gradle'
+          s = open(p).read()
+          s = re.sub(r'id "org\.jetbrains\.kotlin\.android" version "[^"]+"', 'id "org.jetbrains.kotlin.android" version "1.9.24"', s)
+          open(p, 'w').write(s)
+
+          p2 = 'lirati/android/build.gradle'
+          s2 = open(p2).read()
+          s2 = re.sub(r'ext\.kotlin_version = .*', 'ext.kotlin_version = "1.9.24"', s2)
+          open(p2, 'w').write(s2)
+
+          p3 = 'lirati/android/app/build.gradle'
+          s3 = open(p3).read()
+          s3 = s3.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 34')
+          s3 = s3.replace('compileSdk flutter.compileSdkVersion', 'compileSdk 34')
+          s3 = s3.replace('minSdkVersion flutter.minSdkVersion', 'minSdkVersion 23')
+          s3 = s3.replace('minSdk flutter.minSdkVersion', 'minSdk 23')
+          s3 = s3.replace('targetSdkVersion flutter.targetSdkVersion', 'targetSdkVersion 34')
+          s3 = s3.replace('targetSdk flutter.targetSdkVersion', 'targetSdk 34')
+          if 'coreLibraryDesugaringEnabled' not in s3:
+              s3 = s3.replace('android {', 'android {\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n        sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17\n    }\n    kotlinOptions { jvmTarget = "17" }')
+          if 'coreLibraryDesugaring' not in s3:
+              s3 = s3.replace('dependencies {', 'dependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"')
+          open(p3, 'w').write(s3)
+          PY
 
       - name: Write pubspec.yaml
         run: |
           cat > lirati/pubspec.yaml << 'EOF'
           name: lirati
-          description: ليرتي - أسعار الليرة السورية الحقيقية
+          description: ليرتي - أسعار الليرة السورية الحقيقية مع الإشعارات والموقع والودجات
           publish_to: 'none'
-          version: 2.0.0+2
+          version: 3.0.0+3
 
           environment:
             sdk: '>=3.0.0 <4.0.0'
@@ -50,9 +69,305 @@ jobs:
               sdk: flutter
             http: ^1.2.0
             shared_preferences: ^2.2.2
+            geolocator: ^13.0.1
+            flutter_local_notifications: ^17.2.3
+            timezone: ^0.9.4
+            adhan: ^2.0.0+1
 
           flutter:
             uses-material-design: true
+          EOF
+
+      - name: Write MainActivity.kt
+        run: |
+          cat > lirati/android/app/src/main/kotlin/com/osama/lirati/MainActivity.kt << 'EOF'
+          package com.osama.lirati
+
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.WindowManager
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity : FlutterActivity() {
+              private val CHANNEL = "com.osama.lirati/native"
+              private var overlayView: LinearLayout? = null
+              private var overlayText: TextView? = null
+
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+                      when (call.method) {
+                          "showOverlay" -> {
+                              val text = call.argument<String>("text") ?: "ليرتي"
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                                  val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                                  startActivity(intent)
+                                  result.success(false)
+                              } else {
+                                  showFloating(text)
+                                  result.success(true)
+                              }
+                          }
+                          "hideOverlay" -> {
+                              hideFloating()
+                              result.success(true)
+                          }
+                          "updateOverlay" -> {
+                              val text = call.argument<String>("text") ?: ""
+                              overlayText?.text = text
+                              result.success(true)
+                          }
+                          "updateWidget" -> {
+                              val usd = call.argument<String>("usd") ?: "142.38"
+                              val gold = call.argument<String>("gold") ?: "14,500"
+                              val city = call.argument<String>("city") ?: "دمشق"
+                              val prefs = getSharedPreferences("LiratiWidgetPrefs", Context.MODE_PRIVATE)
+                              prefs.edit().putString("usd", usd).putString("gold", gold).putString("city", city).apply()
+                              LiratiWidgetProvider.updateAll(this)
+                              result.success(true)
+                          }
+                          else -> result.notImplemented()
+                      }
+                  }
+              }
+
+              private fun showFloating(text: String) {
+                  if (overlayView != null) {
+                      overlayText?.text = text
+                      return
+                  }
+                  val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(28, 18, 28, 18)
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor("#DD0A1735"))
+                          cornerRadius = 28f
+                          setStroke(3, Color.parseColor("#8800E5FF"))
+                      }
+                  }
+                  val tv = TextView(this).apply {
+                      setTextColor(Color.parseColor("#00E5FF"))
+                      textSize = 14f
+                      text = text
+                  }
+                  layout.addView(tv)
+                  val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                  else
+                      @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+                  val params = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      type,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      x = 60
+                      y = 180
+                  }
+                  var initialX = 0; var initialY = 0; var initialTouchX = 0f; var initialTouchY = 0f
+                  layout.setOnTouchListener { _, event ->
+                      when (event.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              initialX = params.x; initialY = params.y
+                              initialTouchX = event.rawX; initialTouchY = event.rawY
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              params.x = initialX + (event.rawX - initialTouchX).toInt()
+                              params.y = initialY + (event.rawY - initialTouchY).toInt()
+                              wm.updateViewLayout(layout, params)
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+                  wm.addView(layout, params)
+                  overlayView = layout
+                  overlayText = tv
+              }
+
+              private fun hideFloating() {
+                  overlayView?.let {
+                      (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(it)
+                  }
+                  overlayView = null
+                  overlayText = null
+              }
+          }
+          EOF
+
+      - name: Write LiratiWidgetProvider.kt
+        run: |
+          cat > lirati/android/app/src/main/kotlin/com/osama/lirati/LiratiWidgetProvider.kt << 'EOF'
+          package com.osama.lirati
+
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.widget.RemoteViews
+
+          class LiratiWidgetProvider : AppWidgetProvider() {
+              override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+                  val prefs = context.getSharedPreferences("LiratiWidgetPrefs", Context.MODE_PRIVATE)
+                  val usd = prefs.getString("usd", "142.38")
+                  val gold = prefs.getString("gold", "14,500")
+                  val city = prefs.getString("city", "دمشق")
+                  for (id in appWidgetIds) {
+                      val views = RemoteViews(context.packageName, R.layout.lirati_widget)
+                      views.setTextViewText(R.id.widget_city, "ليرتي · $city")
+                      views.setTextViewText(R.id.widget_usd, "$usd")
+                      views.setTextViewText(R.id.widget_gold, "ذهب 21: $gold ل.س")
+                      appWidgetManager.updateAppWidget(id, views)
+                  }
+              }
+              companion object {
+                  fun updateAll(context: Context) {
+                      val intent = Intent(context, LiratiWidgetProvider::class.java)
+                      intent.action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                      val ids = AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, LiratiWidgetProvider::class.java))
+                      intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                      context.sendBroadcast(intent)
+                  }
+              }
+          }
+          EOF
+
+      - name: Write Widget Resources
+        run: |
+          mkdir -p lirati/android/app/src/main/res/layout lirati/android/app/src/main/res/xml lirati/android/app/src/main/res/drawable
+          cat > lirati/android/app/src/main/res/layout/lirati_widget.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:background="@drawable/widget_bg"
+              android:padding="12dp">
+              <TextView
+                  android:id="@+id/widget_city"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="ليرتي · دمشق"
+                  android:textColor="#00E5FF"
+                  android:textSize="12sp"
+                  android:textStyle="bold" />
+              <TextView
+                  android:id="@+id/widget_usd"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="142.38"
+                  android:textColor="#FFFFFF"
+                  android:textSize="24sp"
+                  android:textStyle="bold" />
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="دولار / ل.س جديدة"
+                  android:textColor="#9CB0D4"
+                  android:textSize="11sp" />
+              <TextView
+                  android:id="@+id/widget_gold"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="4dp"
+                  android:text="ذهب 21: 14,500 ل.س"
+                  android:textColor="#FFB74D"
+                  android:textSize="12sp"
+                  android:textStyle="bold" />
+          </LinearLayout>
+          EOF
+
+          cat > lirati/android/app/src/main/res/drawable/widget_bg.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient android:startColor="#EE0E2A6D" android:endColor="#EE050B18" android:angle="135"/>
+              <corners android:radius="20dp"/>
+              <stroke android:width="1.5dp" android:color="#5500E5FF"/>
+          </shape>
+          EOF
+
+          cat > lirati/android/app/src/main/res/xml/lirati_widget_info.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="180dp"
+              android:minHeight="90dp"
+              android:updatePeriodMillis="1800000"
+              android:initialLayout="@layout/lirati_widget"
+              android:resizeMode="horizontal|vertical"
+              android:widgetCategory="home_screen" />
+          EOF
+
+      - name: Write AndroidManifest
+        run: |
+          cat > lirati/android/app/src/main/AndroidManifest.xml << 'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
+              <application
+                  android:label="ليرتي"
+                  android:name="${applicationName}"
+                  android:icon="@mipmap/ic_launcher">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop"
+                      android:taskAffinity=""
+                      android:theme="@style/LaunchTheme"
+                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+                      android:hardwareAccelerated="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <meta-data
+                          android:name="io.flutter.embedding.android.NormalTheme"
+                          android:resource="@style/NormalTheme" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                          <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                          <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                      </intent-filter>
+                  </receiver>
+                  <receiver android:name=".LiratiWidgetProvider" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/lirati_widget_info" />
+                  </receiver>
+                  <meta-data
+                      android:name="flutterEmbedding"
+                      android:value="2" />
+              </application>
+          </manifest>
           EOF
 
       - name: Write main.dart
@@ -60,11 +375,17 @@ jobs:
           cat > lirati/lib/main.dart << 'EOF'
           import 'dart:async';
           import 'dart:convert';
+          import 'dart:math' as math;
           import 'dart:ui' as ui;
+          import 'package:adhan/adhan.dart';
           import 'package:flutter/material.dart';
           import 'package:flutter/services.dart';
+          import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+          import 'package:geolocator/geolocator.dart';
           import 'package:http/http.dart' as http;
           import 'package:shared_preferences/shared_preferences.dart';
+          import 'package:timezone/data/latest.dart' as tzdata;
+          import 'package:timezone/timezone.dart' as tz;
 
           const bgDark = Color(0xFF050B18);
           const cCyan = Color(0xFF00E5FF);
@@ -73,8 +394,28 @@ jobs:
           const cRed = Color(0xFFFF5252);
           const cGreen = Color(0xFF00E676);
 
+          const kCities = [
+            {'n': 'دمشق', 'lat': 33.5138, 'lon': 36.2765, 'sp': 0.0},
+            {'n': 'حلب', 'lat': 36.2021, 'lon': 37.1343, 'sp': 0.65},
+            {'n': 'إدلب', 'lat': 35.9306, 'lon': 36.6339, 'sp': 1.85},
+            {'n': 'حمص', 'lat': 34.7324, 'lon': 36.7137, 'sp': 0.40},
+            {'n': 'حماة', 'lat': 35.1318, 'lon': 36.7578, 'sp': 0.50},
+            {'n': 'اللاذقية', 'lat': 35.5138, 'lon': 35.7710, 'sp': -0.45},
+            {'n': 'طرطوس', 'lat': 34.8890, 'lon': 35.8866, 'sp': -0.35},
+            {'n': 'درعا', 'lat': 32.6189, 'lon': 36.1021, 'sp': 0.25},
+            {'n': 'السويداء', 'lat': 32.7094, 'lon': 36.5694, 'sp': 0.15},
+            {'n': 'الحسكة', 'lat': 36.5024, 'lon': 40.7477, 'sp': 1.20},
+            {'n': 'دير الزور', 'lat': 35.3359, 'lon': 40.1408, 'sp': 1.50},
+            {'n': 'الرقة', 'lat': 35.9594, 'lon': 39.0085, 'sp': 1.40},
+          ];
+
+          final MethodChannel native = const MethodChannel('com.osama.lirati/native');
+          final FlutterLocalNotificationsPlugin notif = FlutterLocalNotificationsPlugin();
+
           void main() {
             WidgetsFlutterBinding.ensureInitialized();
+            tzdata.initializeTimeZones();
+            tz.setLocalLocation(tz.getLocation('Asia/Damascus'));
             SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,
               statusBarIconBrightness: Brightness.light,
@@ -86,8 +427,11 @@ jobs:
             bool loading = true;
             bool online = false;
             double officialSyp = 130.0;
-            double marketSyp = 142.38;
+            double baseMarketSyp = 142.38;
             bool manualMarket = false;
+            int cityIndex = 0;
+            double lat = 33.5138;
+            double lon = 36.2765;
             double xauUsd = 2650.0;
             double xagUsd = 31.2;
             double btc = 96420.0;
@@ -100,6 +444,17 @@ jobs:
             bool alertOn = false;
             bool _alertTriggered = false;
 
+            bool overlayOn = false;
+
+            bool adhanMaster = false;
+            bool adhanFajr = true;
+            bool adhanDhuhr = true;
+            bool adhanAsr = true;
+            bool adhanMaghrib = true;
+            bool adhanIsha = true;
+            int calcMethodIdx = 0;
+            int preMinutes = 0;
+
             double wGold = 21.0;
             double wUsd = 500.0;
             double wSyp = 1000.0;
@@ -107,12 +462,33 @@ jobs:
             Map<int, int> votes = {140: 2, 141: 5, 142: 12, 143: 4, 144: 2, 145: 1};
             int? myVote;
 
+            double get citySpread => (kCities[cityIndex]['sp'] as num).toDouble();
+            String get cityName => kCities[cityIndex]['n'] as String;
+            double get marketSyp => double.parse((baseMarketSyp + citySpread).toStringAsFixed(2));
+
             Future<void> init() async {
+              const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+              const initSettings = InitializationSettings(android: androidInit);
+              await notif.initialize(initSettings, onDidReceiveNotificationResponse: (_) {});
+              notif.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
+
               final p = await SharedPreferences.getInstance();
-              marketSyp = p.getDouble('marketSyp') ?? 142.38;
+              baseMarketSyp = p.getDouble('baseMarketSyp') ?? 142.38;
               manualMarket = p.getBool('manualMarket') ?? false;
+              cityIndex = p.getInt('cityIndex') ?? 0;
+              lat = p.getDouble('lat') ?? 33.5138;
+              lon = p.getDouble('lon') ?? 36.2765;
               alertRate = p.getDouble('alertRate') ?? 145.0;
               alertOn = p.getBool('alertOn') ?? false;
+              overlayOn = p.getBool('overlayOn') ?? false;
+              adhanMaster = p.getBool('adhanMaster') ?? false;
+              adhanFajr = p.getBool('adhanFajr') ?? true;
+              adhanDhuhr = p.getBool('adhanDhuhr') ?? true;
+              adhanAsr = p.getBool('adhanAsr') ?? true;
+              adhanMaghrib = p.getBool('adhanMaghrib') ?? true;
+              adhanIsha = p.getBool('adhanIsha') ?? true;
+              calcMethodIdx = p.getInt('calcMethodIdx') ?? 0;
+              preMinutes = p.getInt('preMinutes') ?? 0;
               wGold = p.getDouble('wGold') ?? 21.0;
               wUsd = p.getDouble('wUsd') ?? 500.0;
               wSyp = p.getDouble('wSyp') ?? 1000.0;
@@ -124,6 +500,7 @@ jobs:
                 votes = m.map((k, v) => MapEntry(int.parse(k), v as int));
               }
               await refresh();
+              if (overlayOn) _pushOverlay();
             }
 
             Future<void> refresh() async {
@@ -143,8 +520,8 @@ jobs:
                   rates = r.map((k, v) => MapEntry(k, (v as num).toDouble()));
                   final raw = rates['SYP'] ?? 13000.0;
                   officialSyp = raw > 1000 ? raw / 100.0 : raw;
-                  if (!manualMarket && marketSyp == 142.38) {
-                    marketSyp = double.parse((officialSyp * 1.032).toStringAsFixed(2));
+                  if (!manualMarket && baseMarketSyp == 142.38) {
+                    baseMarketSyp = double.parse((officialSyp * 1.032).toStringAsFixed(2));
                   }
                 }
                 if (res[1].statusCode == 200) {
@@ -162,9 +539,13 @@ jobs:
                 updatedAt = DateTime.now();
                 if (alertOn && marketSyp >= alertRate && !_alertTriggered) {
                   _alertTriggered = true;
+                  showNotif(1001, '🔔 تنبيه سعر الدولار', 'وصل سعر الدولار في ${cityName} إلى ${marketSyp.toStringAsFixed(2)} ل.س');
                 } else if (marketSyp < alertRate) {
                   _alertTriggered = false;
                 }
+                if (overlayOn) _pushOverlay();
+                _pushWidget();
+                if (adhanMaster) await scheduleAdhan();
               } catch (_) {
                 online = false;
               } finally {
@@ -173,7 +554,52 @@ jobs:
               }
             }
 
-            bool get alertTriggered => _alertTriggered;
+            Future<void> showNotif(int id, String title, String body) async {
+              const details = AndroidNotificationDetails(
+                'lirati_alerts',
+                'تنبيهات ليرتي',
+                channelDescription: 'تنبيهات الأسعار والأذان',
+                importance: Importance.max,
+                priority: Priority.high,
+              );
+              await notif.show(id, title, body, const NotificationDetails(android: details));
+            }
+
+            Future<void> detectLocation() async {
+              try {
+                if (!await Geolocator.isLocationServiceEnabled()) return;
+                var perm = await Geolocator.checkPermission();
+                if (perm == LocationPermission.denied) {
+                  perm = await Geolocator.requestPermission();
+                }
+                if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
+                  final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.medium);
+                  lat = pos.latitude;
+                  lon = pos.longitude;
+                  double best = 1e9;
+                  int idx = 0;
+                  for (int i = 0; i < kCities.length; i++) {
+                    final d = _haversine(lat, lon, (kCities[i]['lat'] as num).toDouble(), (kCities[i]['lon'] as num).toDouble());
+                    if (d < best) { best = d; idx = i; }
+                  }
+                  cityIndex = idx;
+                  await save();
+                  if (overlayOn) _pushOverlay();
+                  _pushWidget();
+                  notifyListeners();
+                }
+              } catch (_) {}
+            }
+
+            double _haversine(double lat1, double lon1, double lat2, double lon2) {
+              const r = 6371.0;
+              final dLat = (lat2 - lat1) * math.pi / 180;
+              final dLon = (lon2 - lon1) * math.pi / 180;
+              final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+                  math.cos(lat1 * math.pi / 180) * math.cos(lat2 * math.pi / 180) *
+                  math.sin(dLon / 2) * math.sin(dLon / 2);
+              return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+            }
 
             double rateOf(String code) {
               if (code == 'SYP') return 1.0;
@@ -192,10 +618,22 @@ jobs:
 
             Future<void> save() async {
               final p = await SharedPreferences.getInstance();
-              await p.setDouble('marketSyp', marketSyp);
+              await p.setDouble('baseMarketSyp', baseMarketSyp);
               await p.setBool('manualMarket', manualMarket);
+              await p.setInt('cityIndex', cityIndex);
+              await p.setDouble('lat', lat);
+              await p.setDouble('lon', lon);
               await p.setDouble('alertRate', alertRate);
               await p.setBool('alertOn', alertOn);
+              await p.setBool('overlayOn', overlayOn);
+              await p.setBool('adhanMaster', adhanMaster);
+              await p.setBool('adhanFajr', adhanFajr);
+              await p.setBool('adhanDhuhr', adhanDhuhr);
+              await p.setBool('adhanAsr', adhanAsr);
+              await p.setBool('adhanMaghrib', adhanMaghrib);
+              await p.setBool('adhanIsha', adhanIsha);
+              await p.setInt('calcMethodIdx', calcMethodIdx);
+              await p.setInt('preMinutes', preMinutes);
               await p.setDouble('wGold', wGold);
               await p.setDouble('wUsd', wUsd);
               await p.setDouble('wSyp', wSyp);
@@ -203,10 +641,20 @@ jobs:
               await p.setString('votes', jsonEncode(votes.map((k, v) => MapEntry(k.toString(), v))));
             }
 
+            void setCity(int i) {
+              cityIndex = i;
+              save();
+              _pushOverlay();
+              _pushWidget();
+              notifyListeners();
+            }
+
             void setMarket(double v, bool manual) {
-              marketSyp = v;
+              baseMarketSyp = v;
               manualMarket = manual;
               save();
+              _pushOverlay();
+              _pushWidget();
               notifyListeners();
             }
 
@@ -233,6 +681,113 @@ jobs:
               votes[v] = (votes[v] ?? 0) + 1;
               save();
               notifyListeners();
+            }
+
+            Future<bool> toggleOverlay(bool on) async {
+              overlayOn = on;
+              await save();
+              notifyListeners();
+              if (on) {
+                return await _pushOverlay();
+              } else {
+                await native.invokeMethod('hideOverlay');
+                return true;
+              }
+            }
+
+            Future<bool> _pushOverlay() async {
+              final txt = 'ليرتي · $cityName\nدولار: ${marketSyp.toStringAsFixed(2)} ل.س\nذهب21: ${goldGram(21).toStringAsFixed(0)} ل.س';
+              try {
+                if (overlayOn) {
+                  await native.invokeMethod('showOverlay', {'text': txt});
+                } else {
+                  await native.invokeMethod('updateOverlay', {'text': txt});
+                }
+                return true;
+              } catch (_) {
+                return false;
+              }
+            }
+
+            Future<void> _pushWidget() async {
+              try {
+                await native.invokeMethod('updateWidget', {
+                  'usd': marketSyp.toStringAsFixed(2),
+                  'gold': goldGram(21).toStringAsFixed(0),
+                  'city': cityName,
+                });
+              } catch (_) {}
+            }
+
+            CalculationParameters _calcParams() {
+              switch (calcMethodIdx) {
+                case 1: return CalculationMethod.muslimWorldLeague();
+                case 2: return CalculationMethod.egyptian();
+                case 3: return CalculationMethod.karachi();
+                case 4: return CalculationMethod.northAmerica();
+                default: return CalculationMethod.ummAlQura();
+              }
+            }
+
+            PrayerTimes get prayerTimes {
+              final coords = Coordinates(lat, lon);
+              final date = DateComponents.from(DateTime.now());
+              return PrayerTimes(coords, date, _calcParams());
+            }
+
+            String get nextPrayerName {
+              final pt = prayerTimes;
+              final now = DateTime.now().toUtc();
+              if (now.isBefore(pt.fajr)) return 'الفجر';
+              if (now.isBefore(pt.dhuhr)) return 'الظهر';
+              if (now.isBefore(pt.asr)) return 'العصر';
+              if (now.isBefore(pt.maghrib)) return 'المغرب';
+              if (now.isBefore(pt.isha)) return 'العشاء';
+              return 'الفجر (غداً)';
+            }
+
+            DateTime get nextPrayerTime {
+              final pt = prayerTimes;
+              final now = DateTime.now().toUtc();
+              if (now.isBefore(pt.fajr)) return pt.fajr;
+              if (now.isBefore(pt.dhuhr)) return pt.dhuhr;
+              if (now.isBefore(pt.asr)) return pt.asr;
+              if (now.isBefore(pt.maghrib)) return pt.maghrib;
+              if (now.isBefore(pt.isha)) return pt.isha;
+              return pt.fajr.add(const Duration(days: 1));
+            }
+
+            Future<void> scheduleAdhan() async {
+              await notif.cancelAll();
+              final pt = prayerTimes;
+              final items = [
+                if (adhanFajr) MapEntry(201, ('صلاة الفجر', pt.fajr)),
+                if (adhanDhuhr) MapEntry(202, ('صلاة الظهر', pt.dhuhr)),
+                if (adhanAsr) MapEntry(203, ('صلاة العصر', pt.asr)),
+                if (adhanMaghrib) MapEntry(204, ('صلاة المغرب', pt.maghrib)),
+                if (adhanIsha) MapEntry(205, ('صلاة العشاء', pt.isha)),
+              ];
+              for (final e in items) {
+                var dt = e.value.$2.subtract(Duration(minutes: preMinutes));
+                if (dt.isBefore(DateTime.now().toUtc())) dt = dt.add(const Duration(days: 1));
+                final sched = tz.TZDateTime.from(dt, tz.local);
+                await notif.zonedSchedule(
+                  e.key,
+                  '🕌 ${e.value.$1} - $cityName',
+                  preMinutes > 0 ? 'اقترب موعد ${e.value.$1} بعد $preMinutes دقيقة' : 'حان موعد ${e.value.$1}',
+                  sched,
+                  const NotificationDetails(
+                    android: AndroidNotificationDetails(
+                      'adhan_channel',
+                      'مواقيت الأذان',
+                      channelDescription: 'تنبيهات مواقيت الصلاة',
+                      importance: Importance.max,
+                      priority: Priority.high,
+                    ),
+                  ),
+                  androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+                );
+              }
             }
           }
 
@@ -286,10 +841,7 @@ jobs:
             }
             Widget _orb(Color c, double s) => Container(
               width: s, height: s,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(colors: [c.withOpacity(0.35), c.withOpacity(0.0)]),
-              ),
+              decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c.withOpacity(0.35), c.withOpacity(0.0)])),
             );
           }
 
@@ -376,14 +928,8 @@ jobs:
             {'c':'TRY','n':'ليرة تركية','f':'🇹🇷','p':0.0},
             {'c':'GBP','n':'جنيه إسترليني','f':'🇬🇧','p':-0.09},
             {'c':'JOD','n':'دينار أردني','f':'🇯🇴','p':-0.09},
-            {'c':'LBP','n':'ليرة لبنانية','f':'🇱🇧','p':0.0},
             {'c':'EGP','n':'جنيه مصري','f':'🇪🇬','p':-0.19},
             {'c':'KWD','n':'دينار كويتي','f':'🇰🇼','p':-0.09},
-            {'c':'QAR','n':'ريال قطري','f':'🇶🇦','p':-0.09},
-            {'c':'IQD','n':'دينار عراقي','f':'🇮🇶','p':0.0},
-            {'c':'CHF','n':'فرنك سويسري','f':'🇨🇭','p':0.0},
-            {'c':'CAD','n':'دولار كندي','f':'🇨🇦','p':0.0},
-            {'c':'CNY','n':'يوان صيني','f':'🇨🇳','p':0.0},
           ];
 
           class PricesTab extends StatefulWidget {
@@ -395,15 +941,12 @@ jobs:
 
           class _PricesTabState extends State<PricesTab> {
             Timer? _timer;
-            String _nextName = 'العصر';
-            Duration _left = const Duration(hours: 2, minutes: 15);
-
             @override
             void initState() {
               super.initState();
-              _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {
-                if (_left.inSeconds > 0) _left -= const Duration(seconds: 1);
-              }));
+              _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+                if (mounted) setState(() {});
+              });
             }
             @override
             void dispose() {
@@ -421,17 +964,8 @@ jobs:
                     backgroundColor: const Color(0xFF0E1B3D),
                     title: const Text('تنبيه سعر الدولار'),
                     content: Column(mainAxisSize: MainAxisSize.min, children: [
-                      SwitchListTile(
-                        title: const Text('تفعيل التنبيه'),
-                        value: on,
-                        activeColor: cCyan,
-                        onChanged: (v) => setD(() => on = v),
-                      ),
-                      TextField(
-                        controller: c,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'نبّهني عند وصول السعر إلى', suffixText: 'ل.س'),
-                      ),
+                      SwitchListTile(title: const Text('تفعيل التنبيه'), value: on, activeColor: cCyan, onChanged: (v) => setD(() => on = v)),
+                      TextField(controller: c, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'نبّهني عند وصول السعر إلى', suffixText: 'ل.س')),
                     ]),
                     actions: [
                       TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
@@ -440,9 +974,10 @@ jobs:
                         onPressed: () {
                           final v = double.tryParse(c.text) ?? gState.alertRate;
                           gState.setAlert(v, on);
+                          gState.showNotif(1002, '✅ تم تفعيل التنبيه', 'سننبهك عند وصول الدولار إلى $v ل.س');
                           Navigator.pop(ctx);
                         },
-                        child: const Text('حفظ'),
+                        child: const Text('حفظ وتجربة'),
                       ),
                     ],
                   ),
@@ -455,6 +990,11 @@ jobs:
               final s = gState;
               final diffPct = ((s.marketSyp - s.officialSyp) / s.officialSyp) * 100;
               final totalVotes = s.votes.values.fold<int>(0, (a, b) => a + b);
+              final nextT = s.nextPrayerTime.toLocal();
+              final diff = nextT.difference(DateTime.now());
+              final hh = diff.inHours.clamp(0, 99);
+              final mm = (diff.inMinutes % 60).clamp(0, 59).toString().padLeft(2, '0');
+              final ss = (diff.inSeconds % 60).clamp(0, 59).toString().padLeft(2, '0');
 
               return RefreshIndicator(
                 onRefresh: s.refresh,
@@ -469,38 +1009,55 @@ jobs:
                       const SizedBox(width: 6),
                       const Text('ليرتي', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: cCyan)),
                       const SizedBox(width: 8),
-                      Glass(
-                        rad: 10,
-                        pad: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        child: Row(children: [
-                          Icon(Icons.circle, color: s.online ? cGreen : cRed, size: 8),
-                          const SizedBox(width: 4),
-                          Text(s.online ? 'مباشر' : 'محلي', style: const TextStyle(fontSize: 10, color: cGrey)),
-                        ]),
-                      ),
+                      Glass(rad: 10, pad: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), child: Row(children: [
+                        Icon(Icons.circle, color: s.online ? cGreen : cRed, size: 8),
+                        const SizedBox(width: 4),
+                        Text(s.online ? 'مباشر' : 'محلي', style: const TextStyle(fontSize: 10, color: cGrey)),
+                      ])),
                       const Spacer(),
-                      Glass(
-                        rad: 10,
-                        pad: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        child: const Text('دمشق', style: TextStyle(fontSize: 11, color: cGrey)),
-                      ),
-                      const SizedBox(width: 6),
+                      IconButton(icon: const Icon(Icons.my_location, color: cCyan, size: 20), onPressed: () {
+                        s.detectLocation();
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('جاري تحديد موقعك...')));
+                      }),
                       IconButton(
                         icon: s.loading ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: cCyan)) : const Icon(Icons.refresh, color: cCyan),
                         onPressed: s.loading ? null : s.refresh,
                       ),
                     ]),
+                    // شريط المحافظة
+                    Glass(
+                      rad: 14,
+                      pad: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: Row(children: [
+                        const Icon(Icons.location_on, color: cCyan, size: 18),
+                        const SizedBox(width: 6),
+                        const Text('المحافظة: ', style: TextStyle(fontSize: 12, color: cGrey)),
+                        Expanded(
+                          child: DropdownButton<int>(
+                            value: s.cityIndex,
+                            isExpanded: true,
+                            dropdownColor: const Color(0xFF0E1B3D),
+                            underline: const SizedBox(),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                            items: List.generate(kCities.length, (i) => DropdownMenuItem(value: i, child: Text('${kCities[i]['n']} (${(kCities[i]['sp'] as num) >= 0 ? '+' : ''}${kCities[i]['sp']})'))),
+                            onChanged: (v) => s.setCity(v!),
+                          ),
+                        ),
+                        const Text('GPS', style: TextStyle(fontSize: 10, color: cCyan)),
+                      ]),
+                    ),
+                    const SizedBox(height: 8),
                     if (s.alertTriggered)
                       Container(
-                        margin: const EdgeInsets.only(bottom: 10),
+                        margin: const EdgeInsets.only(bottom: 8),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(color: cGreen.withOpacity(0.25), borderRadius: BorderRadius.circular(14), border: Border.all(color: cGreen)),
-                        child: Text('🔔 تنبيه: وصل سعر الدولار إلى ${s.marketSyp.toStringAsFixed(2)} ل.س!', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        child: Text('🔔 تنبيه: وصل سعر الدولار في ${s.cityName} إلى ${s.marketSyp.toStringAsFixed(2)} ل.س!', style: const TextStyle(fontWeight: FontWeight.bold)),
                       ),
                     Glass(
                       borderCol: cCyan.withOpacity(0.35),
                       child: Column(children: [
-                        const Text('🇸🇾 SYP  ←  USD 🇺🇸', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        Text('🇸🇾 SYP (${s.cityName})  ←  USD 🇺🇸', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                         const SizedBox(height: 6),
                         Text(s.marketSyp.toStringAsFixed(2), style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w900, color: Colors.white)),
                         Text('= ${(s.marketSyp * 100).toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')} ل.س قديمة', style: const TextStyle(color: cGrey, fontSize: 12)),
@@ -515,7 +1072,7 @@ jobs:
                         const SizedBox(height: 8),
                         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                           Text('الرسمي ${s.officialSyp.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11, color: cGrey)),
-                          Text('فرق السوق ${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%', style: const TextStyle(fontSize: 11, color: cCyan, fontWeight: FontWeight.bold)),
+                          Text('فرق المحافظة ${(s.citySpread >= 0 ? '+' : '')}${s.citySpread.toStringAsFixed(2)} · السوق ${(diffPct >= 0 ? '+' : '')}${diffPct.toStringAsFixed(2)}%', style: const TextStyle(fontSize: 11, color: cCyan, fontWeight: FontWeight.bold)),
                         ]),
                       ]),
                     ),
@@ -523,18 +1080,48 @@ jobs:
                     Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
                       _act(Icons.swap_horiz, 'تحويل', () => widget.onTab(2)),
                       _act(Icons.notifications_active_outlined, 'تنبيه', _showAlertDialog),
-                      _act(Icons.diamond_outlined, 'الذهب', () => widget.onTab(1)),
-                      _act(Icons.share_outlined, 'مشاركة', () {
-                        Clipboard.setData(ClipboardData(text: 'سعر الدولار في ليرتي: ${s.marketSyp.toStringAsFixed(2)} ل.س'));
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم نسخ السعر للمشاركة')));
+                      _act(s.overlayOn ? Icons.picture_in_picture_alt : Icons.layers_outlined, 'فوق التطبيقات', () async {
+                        final ok = await s.toggleOverlay(!s.overlayOn);
+                        if (!ok) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى السماح بالظهور فوق التطبيقات ثم اضغط الزر مجدداً')));
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.overlayOn ? 'تم تشغيل النافذة العائمة فوق التطبيقات' : 'تم إيقاف النافذة العائمة')));
+                        }
+                      }),
+                      _act(Icons.widgets_outlined, 'ودجت الهاتف', () async {
+                        await native.invokeMethod('updateWidget', {
+                          'usd': s.marketSyp.toStringAsFixed(2),
+                          'gold': s.goldGram(21).toStringAsFixed(0),
+                          'city': s.cityName,
+                        });
+                        showDialog(context: context, builder: (ctx) => AlertDialog(
+                          backgroundColor: const Color(0xFF0E1B3D),
+                          title: const Text('ودجت الشاشة الرئيسية'),
+                          content: const Text('تم تحديث بيانات الودجت بنجاح ✅\n\nلإضافتها:\n1. اضغط مطولاً على شاشة الهاتف الرئيسية.\n2. اختر «الودجات / Widgets».\n3. ابحث عن «ليرتي» واسحبها للشاشة.'),
+                          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
+                        ));
                       }),
                     ]),
                     const SizedBox(height: 10),
+                    // بطاقة مواقيت الصلاة الحقيقية
+                    Glass(
+                      borderCol: cCyan.withOpacity(0.3),
+                      child: Row(children: [
+                        const Icon(Icons.mosque, color: cCyan, size: 30),
+                        const SizedBox(width: 10),
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('الصلاة القادمة: ${s.nextPrayerName}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text('$hh:$mm:$ss', style: const TextStyle(fontSize: 16, color: cCyan, fontWeight: FontWeight.bold)),
+                        ])),
+                        Text('${nextT.hour}:${nextT.minute.toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 14, color: cGold, fontWeight: FontWeight.bold)),
+                      ]),
+                    ),
+                    const SizedBox(height: 10),
+                    // استطلاع التصويت
                     Glass(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Text('بكم صرفت الدولار اليوم؟', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                        const Text('اضغط لاختيار السعر الفعلي (تصويت حقيقي يُحفظ)', style: TextStyle(fontSize: 11, color: cGrey)),
-                        const SizedBox(height: 8),
+                        const Text('بكم صرفت الدولار في محافظتك؟', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                        const SizedBox(height: 6),
                         Wrap(spacing: 6, runSpacing: 6, children: [140,141,142,143,144,145].map((v) {
                           final cnt = s.votes[v] ?? 0;
                           final pct = totalVotes > 0 ? (cnt / totalVotes * 100).toStringAsFixed(0) : '0';
@@ -543,11 +1130,7 @@ jobs:
                             onTap: () => s.vote(v),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: sel ? cCyan : Colors.white.withOpacity(0.08),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: sel ? cCyan : Colors.white24),
-                              ),
+                              decoration: BoxDecoration(color: sel ? cCyan : Colors.white.withOpacity(0.08), borderRadius: BorderRadius.circular(10), border: Border.all(color: sel ? cCyan : Colors.white24)),
                               child: Text('$v ($pct%)', style: TextStyle(color: sel ? Colors.black : Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
                             ),
                           );
@@ -555,30 +1138,19 @@ jobs:
                       ]),
                     ),
                     const SizedBox(height: 10),
-                    Glass(
-                      child: Row(children: [
-                        const Icon(Icons.mosque, color: cCyan, size: 30),
-                        const SizedBox(width: 10),
-                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('الصلاة القادمة: $_nextName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                          Text('${_left.inHours}:${(_left.inMinutes % 60).toString().padLeft(2, '0')}:${(_left.inSeconds % 60).toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 16, color: cCyan, fontWeight: FontWeight.bold)),
-                        ])),
-                        const Text('توقيت سوريا', style: TextStyle(fontSize: 11, color: cGrey)),
-                      ]),
-                    ),
-                    const SizedBox(height: 10),
+                    // المحروقات
                     Glass(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         const Row(children: [Text('المحروقات الرسمية', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), Spacer(), Icon(Icons.local_gas_station, color: cCyan, size: 18)]),
                         const SizedBox(height: 8),
                         Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                          _fuel('بنزين 95', 195, cRed),
-                          _fuel('مازوت', 150, cGreen),
-                          _fuel('غاز منزلي', 1600, cRed),
+                          _fuel('بنزين 95', 195),
+                          _fuel('مازوت', 150),
+                          _fuel('غاز منزلي', 1600),
                         ]),
                       ]),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     const Align(alignment: Alignment.centerRight, child: Text('العملات (لحظي)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
                     const SizedBox(height: 6),
                     ...kCurr.map((m) {
@@ -609,7 +1181,7 @@ jobs:
 
             Widget _stat(String l, String v) => Glass(rad: 12, pad: const EdgeInsets.all(8), child: Column(children: [Text(l, style: const TextStyle(fontSize: 10, color: cGrey)), Text(v, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))]));
             Widget _act(IconData i, String t, VoidCallback onTap) => GestureDetector(onTap: onTap, child: Column(children: [Glass(rad: 14, pad: const EdgeInsets.all(10), child: Icon(i, color: cCyan, size: 20)), const SizedBox(height: 3), Text(t, style: const TextStyle(fontSize: 10, color: cGrey))]));
-            Widget _fuel(String n, double p, Color c) => Column(children: [Text(n, style: const TextStyle(fontSize: 11, color: cGrey)), Text('${p.toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cCyan))]);
+            Widget _fuel(String n, double p) => Column(children: [Text(n, style: const TextStyle(fontSize: 11, color: cGrey)), Text('${p.toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cCyan))]);
           }
 
           class SparkPainter extends CustomPainter {
@@ -652,26 +1224,17 @@ jobs:
             int sub = 0;
             final ctrl = TextEditingController(text: '1');
             final fuelCtrl = TextEditingController(text: '10');
-
             @override
             Widget build(BuildContext context) {
               final s = gState;
               final grams = double.tryParse(ctrl.text) ?? 0;
               final liters = double.tryParse(fuelCtrl.text) ?? 0;
-
               return ListView(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
                 children: [
                   const Align(alignment: Alignment.centerRight, child: Text('الأسواق الحقيقية', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
                   const SizedBox(height: 10),
-                  Glass(
-                    pad: const EdgeInsets.all(4),
-                    child: Row(children: [
-                      _seg('ذهب وفضة', 0),
-                      _seg('محروقات', 1),
-                      _seg('عملات رقمية', 2),
-                    ]),
-                  ),
+                  Glass(pad: const EdgeInsets.all(4), child: Row(children: [_seg('ذهب وفضة', 0), _seg('محروقات', 1), _seg('عملات رقمية', 2)])),
                   const SizedBox(height: 12),
                   if (sub == 0) ...[
                     Glass(borderCol: cGold.withOpacity(0.5), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -696,10 +1259,7 @@ jobs:
                       Row(children: [
                         Expanded(child: TextField(controller: ctrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'الوزن بالغرام', suffixText: 'غرام'))),
                         const SizedBox(width: 10),
-                        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                          Text('${(grams * s.goldGram(21)).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cGold, fontWeight: FontWeight.bold, fontSize: 15)),
-                          Text('\$${((grams * s.goldGram(21)) / s.marketSyp).toStringAsFixed(1)}', style: const TextStyle(color: cGrey, fontSize: 11)),
-                        ]),
+                        Text('${(grams * s.goldGram(21)).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cGold, fontWeight: FontWeight.bold, fontSize: 15)),
                       ]),
                     ])),
                     const SizedBox(height: 10),
@@ -731,12 +1291,11 @@ jobs:
                 ],
               );
             }
-
             Widget _seg(String t, int i) => Expanded(child: GestureDetector(onTap: () => setState(() => sub = i), child: Container(padding: const EdgeInsets.symmetric(vertical: 8), decoration: BoxDecoration(color: sub == i ? cCyan.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(12), border: sub == i ? Border.all(color: cCyan) : null), alignment: Alignment.center, child: Text(t, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: sub == i ? Colors.white : cGrey)))));
             Widget _krow(String t, double syp, {bool h = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Row(children: [Expanded(child: Text(t, style: TextStyle(fontWeight: h ? FontWeight.bold : FontWeight.normal))), Text('${syp.toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)), const SizedBox(width: 10), Text('\$${(syp / gState.marketSyp).toStringAsFixed(2)}', style: const TextStyle(color: cGrey, fontSize: 12))]));
             Widget _srow(String l, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [Text(l, style: const TextStyle(color: cGrey, fontSize: 12)), const Spacer(), Text(v, style: const TextStyle(fontWeight: FontWeight.bold))]));
-            Widget _fuelCard(String t, double p, double l) => Glass(rad: 14, pad: const EdgeInsets.all(12), child: Padding(padding: const EdgeInsets.only(bottom: 8), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${p.toStringAsFixed(0)} ل.س / ليتر', style: const TextStyle(color: cCyan, fontSize: 12))])), Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text('${(p * l).toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)), Text('لـ ${l.toStringAsFixed(0)} ليتر', style: const TextStyle(fontSize: 10, color: cGrey))])])));
-            Widget _cryptoCard(String name, double usd, double rate) => Glass(rad: 14, pad: const EdgeInsets.all(12), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${(usd * rate).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCyan, fontSize: 12))])), Text('\$${usd.toStringAsFixed(usd < 10 ? 2 : 0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))]));
+            Widget _fuelCard(String t, double p, double l) => Padding(padding: const EdgeInsets.only(bottom: 8), child: Glass(rad: 14, pad: const EdgeInsets.all(12), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${p.toStringAsFixed(0)} ل.س / ليتر', style: const TextStyle(color: cCyan, fontSize: 12))])), Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text('${(p * l).toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)), Text('لـ ${l.toStringAsFixed(0)} ليتر', style: const TextStyle(fontSize: 10, color: cGrey))])]))));
+            Widget _cryptoCard(String name, double usd, double rate) => Padding(padding: const EdgeInsets.only(bottom: 8), child: Glass(rad: 14, pad: const EdgeInsets.all(12), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${(usd * rate).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCyan, fontSize: 12))])), Text('\$${usd.toStringAsFixed(usd < 10 ? 2 : 0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))])));
           }
 
           class ConvertTab extends StatefulWidget {
@@ -749,14 +1308,12 @@ jobs:
             final ctrl = TextEditingController(text: '100');
             String from = 'USD';
             String to = 'SYP';
-
             @override
             Widget build(BuildContext context) {
               final s = gState;
               final amt = double.tryParse(ctrl.text) ?? 0;
               final res = amt * s.rateOf(from) / s.rateOf(to);
               final codes = ['SYP', 'USD', 'EUR', 'TRY', 'SAR', 'AED', 'GBP', 'JOD', 'KWD', 'EGP'];
-
               return ListView(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
                 children: [
@@ -766,15 +1323,9 @@ jobs:
                     Row(children: [
                       const Text('من', style: TextStyle(color: cGrey, fontSize: 12)),
                       const Spacer(),
-                      DropdownButton<String>(
-                        value: from,
-                        dropdownColor: const Color(0xFF0E1B3D),
-                        items: codes.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)))).toList(),
-                        onChanged: (v) => setState(() => from = v!),
-                      ),
+                      DropdownButton<String>(value: from, dropdownColor: const Color(0xFF0E1B3D), items: codes.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)))).toList(), onChanged: (v) => setState(() => from = v!)),
                     ]),
                     TextField(controller: ctrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}), textAlign: TextAlign.left, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold), decoration: const InputDecoration(border: InputBorder.none)),
-                    Wrap(spacing: 6, children: [50, 100, 500, 1000].map((v) => ActionChip(label: Text('$v'), onPressed: () => setState(() => ctrl.text = '$v'))).toList()),
                   ])),
                   const SizedBox(height: 8),
                   Center(child: GestureDetector(onTap: () => setState(() { final t = from; from = to; to = t; }), child: Glass(rad: 30, pad: const EdgeInsets.all(10), child: const Icon(Icons.swap_vert, color: cCyan, size: 26)))),
@@ -783,29 +1334,11 @@ jobs:
                     Row(children: [
                       const Text('إلى', style: TextStyle(color: cGrey, fontSize: 12)),
                       const Spacer(),
-                      DropdownButton<String>(
-                        value: to,
-                        dropdownColor: const Color(0xFF0E1B3D),
-                        items: codes.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)))).toList(),
-                        onChanged: (v) => setState(() => to = v!),
-                      ),
+                      DropdownButton<String>(value: to, dropdownColor: const Color(0xFF0E1B3D), items: codes.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontWeight: FontWeight.bold, color: cCyan)))).toList(), onChanged: (v) => setState(() => to = v!)),
                     ]),
                     const SizedBox(height: 8),
                     Align(alignment: Alignment.centerLeft, child: Text(res.toStringAsFixed(res < 10 ? 3 : 2), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold))),
-                    if (to == 'SYP' || from == 'SYP')
-                      Align(alignment: Alignment.centerRight, child: Text('= ${(res * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGrey, fontSize: 12))),
-                    const SizedBox(height: 8),
-                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      OutlinedButton(onPressed: () {
-                        Clipboard.setData(ClipboardData(text: res.toStringAsFixed(2)));
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم النسخ')));
-                      }, child: const Text('نسخ')),
-                    ]),
-                  ])),
-                  const SizedBox(height: 10),
-                  Glass(rad: 14, child: Column(children: [
-                    Text('1 $from = ${(s.rateOf(from) / s.rateOf(to)).toStringAsFixed(3)} $to', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    Text('1 $to = ${(s.rateOf(to) / s.rateOf(from)).toStringAsFixed(3)} $from', style: const TextStyle(color: cGrey, fontSize: 12)),
+                    if (to == 'SYP' || from == 'SYP') Align(alignment: Alignment.centerRight, child: Text('= ${(res * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGrey, fontSize: 12))),
                   ])),
                 ],
               );
@@ -818,8 +1351,6 @@ jobs:
             Widget build(BuildContext context) {
               final s = gState;
               final total = s.totalWallet;
-              final usdTotal = total / s.marketSyp;
-
               return ListView(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
                 children: [
@@ -829,41 +1360,34 @@ jobs:
                     const Text('إجمالي قيمة مدخراتك لحظياً', style: TextStyle(color: cGrey, fontSize: 12)),
                     const SizedBox(height: 6),
                     Text('${total.toStringAsFixed(0)} ل.س', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: cCyan)),
-                    Text('ما يعادل \$${usdTotal.toStringAsFixed(1)}', style: const TextStyle(color: cGrey, fontSize: 12)),
+                    Text('ما يعادل \$${(total / s.marketSyp).toStringAsFixed(1)}', style: const TextStyle(color: cGrey, fontSize: 12)),
                   ])),
                   const SizedBox(height: 12),
-                  _item('🥇 الذهب (عيار 21)', '${s.wGold.toStringAsFixed(1)} غرام', '${(s.wGold * s.goldGram(21)).toStringAsFixed(0)} ل.س', () => _edit(context, 'وزن الذهب (غرام)', s.wGold, (v) => s.setWallet(v, s.wUsd, s.wSyp))),
-                  _item('💵 نقد بالدولار', '\$${s.wUsd.toStringAsFixed(0)}', '${(s.wUsd * s.marketSyp).toStringAsFixed(0)} ل.س', () => _edit(context, 'المبلغ بالدولار', s.wUsd, (v) => s.setWallet(s.wGold, v, s.wSyp))),
-                  _item('💴 نقد بالليرة الجديدة', '${s.wSyp.toStringAsFixed(0)} ل.س', '${s.wSyp.toStringAsFixed(0)} ل.س', () => _edit(context, 'المبلغ بالليرة الجديدة', s.wSyp, (v) => s.setWallet(s.wGold, s.wUsd, v))),
+                  _item(context, '🥇 الذهب (عيار 21)', '${s.wGold.toStringAsFixed(1)} غرام', '${(s.wGold * s.goldGram(21)).toStringAsFixed(0)} ل.س', s.wGold, (v) => s.setWallet(v, s.wUsd, s.wSyp)),
+                  _item(context, '💵 نقد بالدولار', '\$${s.wUsd.toStringAsFixed(0)}', '${(s.wUsd * s.marketSyp).toStringAsFixed(0)} ل.س', s.wUsd, (v) => s.setWallet(s.wGold, v, s.wSyp)),
+                  _item(context, '💴 نقد بالليرة الجديدة', '${s.wSyp.toStringAsFixed(0)} ل.س', '${s.wSyp.toStringAsFixed(0)} ل.س', s.wSyp, (v) => s.setWallet(s.wGold, s.wUsd, v)),
                 ],
               );
             }
-
-            Widget _item(String t, String sub, String val, VoidCallback onEdit) => Padding(
+            Widget _item(BuildContext context, String t, String sub, String val, double cur, Function(double) onSave) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Glass(rad: 14, pad: const EdgeInsets.all(12), child: Row(children: [
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(fontWeight: FontWeight.bold)), Text(sub, style: const TextStyle(color: cGrey, fontSize: 11))])),
                 Text(val, style: const TextStyle(color: cCyan, fontWeight: FontWeight.bold)),
-                IconButton(icon: const Icon(Icons.edit, size: 18, color: cGold), onPressed: onEdit),
+                IconButton(icon: const Icon(Icons.edit, size: 18, color: cGold), onPressed: () {
+                  final c = TextEditingController(text: cur.toStringAsFixed(1));
+                  showDialog(context: context, builder: (ctx) => AlertDialog(
+                    backgroundColor: const Color(0xFF0E1B3D),
+                    title: Text(t),
+                    content: TextField(controller: c, keyboardType: TextInputType.number, autofocus: true),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                      ElevatedButton(onPressed: () { final v = double.tryParse(c.text); if (v != null) onSave(v); Navigator.pop(ctx); }, child: const Text('حفظ')),
+                    ],
+                  ));
+                }),
               ])),
             );
-
-            void _edit(BuildContext context, String title, double cur, Function(double) onSave) {
-              final c = TextEditingController(text: cur.toStringAsFixed(1));
-              showDialog(context: context, builder: (ctx) => AlertDialog(
-                backgroundColor: const Color(0xFF0E1B3D),
-                title: Text(title),
-                content: TextField(controller: c, keyboardType: TextInputType.number, autofocus: true),
-                actions: [
-                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-                  ElevatedButton(onPressed: () {
-                    final v = double.tryParse(c.text);
-                    if (v != null) onSave(v);
-                    Navigator.pop(ctx);
-                  }, child: const Text('حفظ')),
-                ],
-              ));
-            }
           }
 
           class MoreTab extends StatelessWidget {
@@ -871,74 +1395,109 @@ jobs:
             @override
             Widget build(BuildContext context) {
               final s = gState;
+              final methods = ['أم القرى', 'رابطة العالم الإسلامي', 'الهيئة المصرية', 'جامعة كراتشي', 'أمريكا الشمالية'];
               return ListView(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
                 children: [
-                  const Align(alignment: Alignment.centerRight, child: Text('المزيد', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+                  const Align(alignment: Alignment.centerRight, child: Text('الإعدادات والمزيد', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
                   const SizedBox(height: 12),
-                  Glass(borderCol: cCyan.withOpacity(0.4), child: Row(children: [
-                    const Icon(Icons.show_chart, color: cCyan, size: 34),
-                    const SizedBox(width: 10),
-                    const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('ليرتي', style: TextStyle(fontWeight: FontWeight.bold, color: cCyan, fontSize: 18)), Text('Liquid Glass · بيانات حقيقية لحظية', style: TextStyle(color: cGrey, fontSize: 11))])),
-                    Text('v${s.marketSyp.toStringAsFixed(1)}', style: const TextStyle(color: cCyan, fontWeight: FontWeight.bold, fontSize: 11)),
-                  ])),
-                  const SizedBox(height: 12),
-                  _group('الإعدادات الفعلية', [
-                    _row(Icons.tune, 'تعديل سعر السوق اليدوي', () {
-                      final c = TextEditingController(text: s.marketSyp.toStringAsFixed(2));
-                      showDialog(context: context, builder: (ctx) => AlertDialog(
-                        backgroundColor: const Color(0xFF0E1B3D),
-                        title: const Text('سعر الدولار في السوق'),
-                        content: TextField(controller: c, keyboardType: TextInputType.number, decoration: const InputDecoration(suffixText: 'ل.س')),
-                        actions: [
-                          TextButton(onPressed: () { s.setMarket(s.officialSyp * 1.032, false); Navigator.pop(ctx); }, child: const Text('تلقائي')),
-                          ElevatedButton(onPressed: () { final v = double.tryParse(c.text); if (v != null) s.setMarket(v, true); Navigator.pop(ctx); }, child: const Text('حفظ')),
-                        ],
-                      ));
-                    }),
-                    _row(Icons.notifications_active_outlined, 'تنبيهات الأسعار (${s.alertOn ? 'مفعل' : 'متوقف'})', () {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اذهب لتبويب الأسعار واضغط زر تنبيه')));
-                    }),
-                    _row(Icons.refresh, 'تحديث البيانات الآن', () => s.refresh()),
+                  _group('إعدادات الأذان ومواقيت الصلاة', [
+                    SwitchListTile(
+                      title: const Text('تفعيل إشعارات الأذان', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      subtitle: Text('المحافظة الحالية: ${s.cityName}', style: const TextStyle(fontSize: 11, color: cGrey)),
+                      value: s.adhanMaster,
+                      activeColor: cCyan,
+                      onChanged: (v) async {
+                        s.adhanMaster = v;
+                        await s.save();
+                        if (v) {
+                          await s.scheduleAdhan();
+                          s.showNotif(2001, '🕌 تم تفعيل الأذان', 'سيتم تنبيهك بمواقيت الصلاة في ${s.cityName}');
+                        } else {
+                          await notif.cancelAll();
+                        }
+                        s.notifyListeners();
+                      },
+                    ),
+                    if (s.adhanMaster) ...[
+                      _prayerSwitch('الفجر', s.adhanFajr, (v) { s.adhanFajr = v; s.save(); s.scheduleAdhan(); s.notifyListeners(); }),
+                      _prayerSwitch('الظهر', s.adhanDhuhr, (v) { s.adhanDhuhr = v; s.save(); s.scheduleAdhan(); s.notifyListeners(); }),
+                      _prayerSwitch('العصر', s.adhanAsr, (v) { s.adhanAsr = v; s.save(); s.scheduleAdhan(); s.notifyListeners(); }),
+                      _prayerSwitch('المغرب', s.adhanMaghrib, (v) { s.adhanMaghrib = v; s.save(); s.scheduleAdhan(); s.notifyListeners(); }),
+                      _prayerSwitch('العشاء', s.adhanIsha, (v) { s.adhanIsha = v; s.save(); s.scheduleAdhan(); s.notifyListeners(); }),
+                      ListTile(
+                        dense: true,
+                        title: const Text('طريقة الحساب', style: TextStyle(fontSize: 13)),
+                        trailing: DropdownButton<int>(
+                          value: s.calcMethodIdx,
+                          dropdownColor: const Color(0xFF0E1B3D),
+                          items: List.generate(methods.length, (i) => DropdownMenuItem(value: i, child: Text(methods[i], style: const TextStyle(fontSize: 12, color: cCyan)))),
+                          onChanged: (v) { s.calcMethodIdx = v!; s.save(); s.scheduleAdhan(); s.notifyListeners(); },
+                        ),
+                      ),
+                      ListTile(
+                        dense: true,
+                        title: const Text('تنبيه قبل الأذان بـ', style: TextStyle(fontSize: 13)),
+                        trailing: DropdownButton<int>(
+                          value: s.preMinutes,
+                          dropdownColor: const Color(0xFF0E1B3D),
+                          items: [0, 5, 10, 15].map((m) => DropdownMenuItem(value: m, child: Text('$m دقيقة', style: const TextStyle(fontSize: 12, color: cCyan)))).toList(),
+                          onChanged: (v) { s.preMinutes = v!; s.save(); s.scheduleAdhan(); s.notifyListeners(); },
+                        ),
+                      ),
+                    ],
                   ]),
                   const SizedBox(height: 10),
-                  _group('عن التطبيق والتطوير', [
+                  _group('الموقع والنافذة العائمة والودجت', [
+                    _row(Icons.my_location, 'تحديد موقعي تلقائياً (GPS)', () {
+                      s.detectLocation();
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('جاري تحديد الموقع والمحافظة...')));
+                    }),
+                    _row(Icons.layers_outlined, 'تشغيل/إيقاف الظهور فوق التطبيقات', () async {
+                      final ok = await s.toggleOverlay(!s.overlayOn);
+                      if (!ok) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى منح صلاحية الظهور فوق التطبيقات من الإعدادات ثم المحاولة مجدداً')));
+                      }
+                    }),
+                    _row(Icons.widgets_outlined, 'تحديث ودجت الشاشة الرئيسية', () {
+                      native.invokeMethod('updateWidget', {
+                        'usd': s.marketSyp.toStringAsFixed(2),
+                        'gold': s.goldGram(21).toStringAsFixed(0),
+                        'city': s.cityName,
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث الودجت')));
+                    }),
+                    _row(Icons.notifications_active, 'تجربة إشعار فوري', () {
+                      s.showNotif(1003, '🔔 ليرتي', 'سعر الدولار الآن ${s.marketSyp.toStringAsFixed(2)} ل.س في ${s.cityName}');
+                    }),
+                  ]),
+                  const SizedBox(height: 10),
+                  _group('عن التطبيق', [
                     _row(Icons.code, 'المطور: أسامة (wwwosamaal24-cell)', () {
                       showDialog(context: context, builder: (ctx) => AlertDialog(
                         backgroundColor: const Color(0xFF0E1B3D),
-                        title: const Text('عن المطور'),
-                        content: const Text('تطبيق ليرتي\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell\n\nيعتمد على APIs حقيقية:\n• open.er-api.com (العملات)\n• gold-api.com (الذهب والفضة)\n• coingecko.com (العملات الرقمية)'),
+                        title: const Text('ليرتي v3.0'),
+                        content: const Text('تطوير: أسامة (wwwosamaal24-cell)\n\nالميزات:\n• أسعار صرف وعملات لحظية\n• ذهب وفضة عالمية\n• إشعارات وأذان بمواقيت دقيقة\n• تحديد الموقع حسب المحافظة\n• نافذة عائمة فوق التطبيقات\n• ودجت الشاشة الرئيسية'),
                         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
-                      ));
-                    }),
-                    _row(Icons.article_outlined, 'المنهجية ومصادر البيانات', () {
-                      showDialog(context: context, builder: (ctx) => AlertDialog(
-                        backgroundColor: const Color(0xFF0E1B3D),
-                        title: const Text('مصادر البيانات الحقيقية'),
-                        content: Text('• العملات: ${s.online ? "متصل ومحدث" : "وضع محلي"}\n• الدولار الرسمي: ${s.officialSyp.toStringAsFixed(2)} ل.س\n• السوق الموازي: ${s.marketSyp.toStringAsFixed(2)} ل.س\n• أونصة الذهب: \$${s.xauUsd.toStringAsFixed(1)}\n• أونصة الفضة: \$${s.xagUsd.toStringAsFixed(2)}\n• بيتكوين: \$${s.btc.toStringAsFixed(0)}'),
-                        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
-                      ));
-                    }),
-                    _row(Icons.privacy_tip_outlined, 'الخصوصية وإخلاء المسؤولية', () {
-                      showDialog(context: context, builder: (ctx) => AlertDialog(
-                        backgroundColor: const Color(0xFF0E1B3D),
-                        title: const Text('الخصوصية'),
-                        content: const Text('جميع بياناتك (المحفظة، التنبيهات، التصويت) محفوظة محلياً على هاتفك فقط ولا تُرسل لأي جهة. الأسعار لأغراض المعلومات فقط وليست نصيحة استثمارية.'),
-                        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
                       ));
                     }),
                   ]),
                   const SizedBox(height: 12),
-                  const Center(child: Text('ليرتي v2.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGrey))),
+                  const Center(child: Text('ليرتي v3.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGrey))),
                 ],
               );
             }
-
+            Widget _prayerSwitch(String name, bool val, Function(bool) onCh) => SwitchListTile(
+              dense: true,
+              title: Text(name, style: const TextStyle(fontSize: 13)),
+              value: val,
+              activeColor: cCyan,
+              onChanged: onCh,
+            );
             Widget _group(String title, List<Widget> items) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(title, style: const TextStyle(color: cGrey, fontSize: 12, fontWeight: FontWeight.bold))),
               Glass(rad: 16, pad: const EdgeInsets.symmetric(vertical: 4), child: Column(children: items)),
             ]);
-
             Widget _row(IconData icon, String title, VoidCallback onTap) => ListTile(
               dense: true,
               leading: Icon(icon, color: cCyan, size: 20),
@@ -947,39 +1506,6 @@ jobs:
               onTap: onTap,
             );
           }
-          EOF
-
-      - name: Write AndroidManifest
-        run: |
-          cat > lirati/android/app/src/main/AndroidManifest.xml << 'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <application
-                  android:label="ليرتي"
-                  android:name="${applicationName}"
-                  android:icon="@mipmap/ic_launcher">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:launchMode="singleTop"
-                      android:taskAffinity=""
-                      android:theme="@style/LaunchTheme"
-                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
-                      android:hardwareAccelerated="true"
-                      android:windowSoftInputMode="adjustResize">
-                      <meta-data
-                          android:name="io.flutter.embedding.android.NormalTheme"
-                          android:resource="@style/NormalTheme" />
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-                  <meta-data
-                      android:name="flutterEmbedding"
-                      android:value="2" />
-              </application>
-          </manifest>
           EOF
 
       - name: Build APK

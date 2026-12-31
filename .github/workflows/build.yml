@@ -1309,7 +1309,7 @@ jobs:
                                 child: IgnorePointer(
                                   child: CustomPaint(
                                     size: const Size(96, 96),
-                                    painter: DropletPainter(scale: _dropScale),
+                                    painter: DropletPainter(_dropScale),
                                   ),
                                 ),
                               ),

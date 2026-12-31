@@ -74,7 +74,7 @@ jobs:
           name: lirati
           description: Lirati Premium Syria Prices
           publish_to: 'none'
-          version: 3.5.0+9
+          version: 3.6.0+10
           environment:
             sdk: '>=3.0.0 <4.0.0'
           dependencies:
@@ -1044,7 +1044,7 @@ jobs:
             final c = HttpClient()..connectionTimeout = const Duration(seconds: 10);
             try {
               final req = await c.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 10));
-              req.headers.set(HttpHeaders.userAgentHeader, 'LiratiApp/3.5');
+              req.headers.set(HttpHeaders.userAgentHeader, 'LiratiApp/3.6');
               req.headers.set(HttpHeaders.acceptHeader, 'application/json');
               if (headers != null) {
                 headers.forEach((k, v) => req.headers.set(k, v));
@@ -1191,6 +1191,10 @@ jobs:
             bool online = false;
             bool _busy = false;
             bool manual = false;
+            bool manualLoc = false;
+            bool useCustomCoords = false;
+            String customCityName = '';
+            double customSpread = 0.0;
             bool alertOn = false;
             bool overlay = false;
             bool adhanOn = true;
@@ -1236,8 +1240,10 @@ jobs:
             int _retryCount = 0;
             bool _notifiedConn = false;
 
-            double get spread => (kCities[ci]['sp'] as num).toDouble();
-            String get city => kCities[ci]['n'] as String;
+            double get spread => useCustomCoords ? customSpread : (kCities[ci]['sp'] as num).toDouble();
+            String get city => (useCustomCoords && customCityName.trim().isNotEmpty)
+                ? customCityName.trim()
+                : (kCities[ci]['n'] as String);
             double get mkt => double.parse((base + spread).toStringAsFixed(2));
             double get buyRate => sypNowSynced ? double.parse((sypNowBuy + spread).toStringAsFixed(2)) : double.parse((mkt - 0.38).toStringAsFixed(2));
             double get sellRate => sypNowSynced ? double.parse((sypNowSell + spread).toStringAsFixed(2)) : double.parse((mkt + 0.37).toStringAsFixed(2));
@@ -1290,6 +1296,10 @@ jobs:
                     if (parsed.length >= 2) history = parsed;
                   }
                   manual = m['manual'] == true;
+                  manualLoc = m['manualLoc'] == true;
+                  useCustomCoords = m['useCustomCoords'] == true;
+                  customCityName = (m['customCityName'] as String?) ?? '';
+                  customSpread = ((m['customSpread'] ?? 0.0) as num).toDouble();
                   ci = ((m['ci'] ?? 0) as num).toInt().clamp(0, kCities.length - 1).toInt();
                   lat = ((m['lat'] ?? 33.5138) as num).toDouble();
                   lon = ((m['lon'] ?? 36.2765) as num).toDouble();
@@ -1359,6 +1369,10 @@ jobs:
                 'sypNowKey': sypNowKey,
                 'history': history,
                 'manual': manual,
+                'manualLoc': manualLoc,
+                'useCustomCoords': useCustomCoords,
+                'customCityName': customCityName,
+                'customSpread': customSpread,
                 'ci': ci,
                 'lat': lat,
                 'lon': lon,
@@ -1385,6 +1399,21 @@ jobs:
               try {
                 await native.invokeMethod('saveData', {'json': jsonEncode(m)});
               } catch (_) {}
+            }
+
+            void _toast(String msg, {Color bg = const Color(0xFF0E2A4A), Color border = cCy}) {
+              messengerKey.currentState?.showSnackBar(
+                SnackBar(
+                  backgroundColor: bg,
+                  duration: const Duration(seconds: 3),
+                  behavior: SnackBarBehavior.floating,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: border),
+                  ),
+                  content: Text(msg, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
+              );
             }
 
             void _notifyConnected() {
@@ -1649,6 +1678,38 @@ jobs:
               } catch (_) {}
             }
 
+            Future<void> setCity(int index) async {
+              if (index < 0 || index >= kCities.length) return;
+              ci = index;
+              useCustomCoords = false;
+              customCityName = '';
+              customSpread = 0.0;
+              manualLoc = true;
+              lat = (kCities[index]['la'] as num).toDouble();
+              lon = (kCities[index]['lo'] as num).toDouble();
+              await save();
+              await pushWidget();
+              if (overlay) await pushOverlay();
+              if (adhanOn) await schedAdhan();
+              notifyListeners();
+              _toast('تم اختيار موقعك يدوياً: $city', border: cCy);
+            }
+
+            Future<void> setCustomLocation(String name, double latitude, double longitude, {double spreadOffset = 0.0}) async {
+              useCustomCoords = true;
+              customCityName = name.trim().isEmpty ? 'موقع مخصص' : name.trim();
+              customSpread = spreadOffset;
+              lat = latitude;
+              lon = longitude;
+              manualLoc = true;
+              await save();
+              await pushWidget();
+              if (overlay) await pushOverlay();
+              if (adhanOn) await schedAdhan();
+              notifyListeners();
+              _toast('تم حفظ الموقع المخصص: $city', border: cGe);
+            }
+
             Future<void> detectLoc() async {
               try {
                 await native.invokeMethod('requestPermissions');
@@ -1668,11 +1729,16 @@ jobs:
                     }
                   }
                   ci = bi;
+                  useCustomCoords = false;
+                  customCityName = '';
+                  customSpread = 0.0;
+                  manualLoc = false;
                   await save();
                   await pushWidget();
                   if (overlay) await pushOverlay();
                   if (adhanOn) await schedAdhan();
                   notifyListeners();
+                  _toast('تم تحديد موقعك تلقائياً: $city', bg: const Color(0xFF0E3B2E), border: cGe);
                 }
               } catch (_) {}
             }
@@ -1856,6 +1922,270 @@ jobs:
           }
 
           final st = St();
+
+          void _showCustomLocDialog(BuildContext context) {
+            final nameCtrl = TextEditingController(text: st.useCustomCoords ? st.customCityName : '');
+            final latCtrl = TextEditingController(text: st.lat.toStringAsFixed(4));
+            final lonCtrl = TextEditingController(text: st.lon.toStringAsFixed(4));
+            final spCtrl = TextEditingController(text: st.spread.toStringAsFixed(2));
+            String err = '';
+
+            showDialog(
+              context: context,
+              builder: (ctx) {
+                return StatefulBuilder(
+                  builder: (ctx, setD) {
+                    return AlertDialog(
+                      backgroundColor: cdBg,
+                      title: const Text('إدخال موقع مخصص'),
+                      content: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextField(
+                              controller: nameCtrl,
+                              decoration: const InputDecoration(labelText: 'اسم المدينة أو المنطقة', hintText: 'مثال: معرة النعمان'),
+                            ),
+                            TextField(
+                              controller: latCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                              decoration: const InputDecoration(labelText: 'خط العرض (Latitude)', hintText: '33.5138'),
+                            ),
+                            TextField(
+                              controller: lonCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                              decoration: const InputDecoration(labelText: 'خط الطول (Longitude)', hintText: '36.2765'),
+                            ),
+                            TextField(
+                              controller: spCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                              decoration: const InputDecoration(labelText: 'فارق السعر عن دمشق (اختياري)', hintText: '0.00'),
+                            ),
+                            if (err.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Text(err, style: const TextStyle(color: cRe, fontSize: 12)),
+                              ),
+                          ],
+                        ),
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: cCy, foregroundColor: Colors.black),
+                          onPressed: () async {
+                            final double? la = double.tryParse(latCtrl.text.replaceAll(',', '.').trim());
+                            final double? lo = double.tryParse(lonCtrl.text.replaceAll(',', '.').trim());
+                            final double sp = double.tryParse(spCtrl.text.replaceAll(',', '.').trim()) ?? 0.0;
+                            if (la == null || lo == null || la < -90.0 || la > 90.0 || lo < -180.0 || lo > 180.0) {
+                              setD(() => err = 'يرجى إدخال إحداثيات صحيحة (العرض -90..90، الطول -180..180)');
+                              return;
+                            }
+                            await st.setCustomLocation(nameCtrl.text, la, lo, spreadOffset: sp);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                          child: const Text('حفظ الموقع', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            );
+          }
+
+          void showCityPicker(BuildContext context) {
+            String query = '';
+            showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              builder: (ctx) {
+                return StatefulBuilder(
+                  builder: (ctx, setM) {
+                    final String q = query.trim();
+                    final List<int> indices = [];
+                    for (int i = 0; i < kCities.length; i++) {
+                      final String name = kCities[i]['n'] as String;
+                      if (q.isEmpty || name.contains(q)) {
+                        indices.add(i);
+                      }
+                    }
+
+                    return Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: Container(
+                        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.80),
+                        padding: EdgeInsets.fromLTRB(16, 12, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+                        decoration: BoxDecoration(
+                          color: cdBg,
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+                          border: Border.all(color: cCy.withOpacity(0.35), width: 1.0),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 4,
+                              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4)),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                const Icon(Icons.location_on, color: cCy, size: 22),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text('اختر موقعك يدوياً', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
+                                ),
+                                Text(
+                                  st.manualLoc ? 'يدوي' : 'GPS تلقائي',
+                                  style: TextStyle(fontSize: 11, color: st.manualLoc ? cGold : cGe, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () async {
+                                      Navigator.pop(ctx);
+                                      await st.detectLoc();
+                                    },
+                                    style: OutlinedButton.styleFrom(
+                                      side: const BorderSide(color: cCy),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                    icon: const Icon(Icons.my_location, color: cCy, size: 17),
+                                    label: const Text('GPS تلقائي', style: TextStyle(color: cCy, fontSize: 12, fontWeight: FontWeight.bold)),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () {
+                                      Navigator.pop(ctx);
+                                      _showCustomLocDialog(context);
+                                    },
+                                    style: OutlinedButton.styleFrom(
+                                      side: const BorderSide(color: cGold),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                    icon: const Icon(Icons.edit_location_alt_outlined, color: cGold, size: 17),
+                                    label: const Text('موقع مخصص', style: TextStyle(color: cGold, fontSize: 12, fontWeight: FontWeight.bold)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              onChanged: (v) => setM(() => query = v),
+                              decoration: InputDecoration(
+                                hintText: 'ابحث عن مدينة أو محافظة...',
+                                prefixIcon: const Icon(Icons.search, color: cGr),
+                                filled: true,
+                                fillColor: const Color(0xFF08122B),
+                                contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: cBrd)),
+                                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: cBrd)),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            if (st.useCustomCoords)
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: cGe.withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: cGe.withOpacity(0.45)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.pin_drop, color: cGe, size: 18),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'الموقع المخصص الحالي: ${st.city} (${st.lat.toStringAsFixed(2)}, ${st.lon.toStringAsFixed(2)})',
+                                        style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            Flexible(
+                              child: indices.isEmpty
+                                  ? const Padding(
+                                      padding: EdgeInsets.all(20),
+                                      child: Text('لا توجد مدينة مطابقة — يمكنك استخدام زر «موقع مخصص».', style: TextStyle(color: cGr, fontSize: 12)),
+                                    )
+                                  : ListView.builder(
+                                      shrinkWrap: true,
+                                      itemCount: indices.length,
+                                      itemBuilder: (_, pos) {
+                                        final int i = indices[pos];
+                                        final Map<String, Object> c = kCities[i];
+                                        final String name = c['n'] as String;
+                                        final double sp = (c['sp'] as num).toDouble();
+                                        final double cityUsd = st.base + sp;
+                                        final bool sel = !st.useCustomCoords && st.ci == i;
+                                        return Padding(
+                                          padding: const EdgeInsets.only(bottom: 6),
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(14),
+                                            onTap: () async {
+                                              Navigator.pop(ctx);
+                                              await st.setCity(i);
+                                            },
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                              decoration: BoxDecoration(
+                                                color: sel ? cCy.withOpacity(0.18) : const Color(0xFF08122B),
+                                                borderRadius: BorderRadius.circular(14),
+                                                border: Border.all(color: sel ? cCy : cBrd),
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  Icon(sel ? Icons.check_circle : Icons.location_city_outlined, color: sel ? cCy : cGr, size: 20),
+                                                  const SizedBox(width: 10),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        Text(name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: sel ? cCy : Colors.white)),
+                                                        Text(
+                                                          sp == 0.0 ? 'السعر الأساسي' : 'الفارق عن دمشق: ${sp > 0 ? '+' : ''}${sp.toStringAsFixed(2)} ل.س',
+                                                          style: const TextStyle(fontSize: 11, color: cGr),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  Directionality(
+                                                    textDirection: TextDirection.ltr,
+                                                    child: Text(
+                                                      cityUsd.toStringAsFixed(2),
+                                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: sel ? cCy : cGold),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            );
+          }
 
           String T(String k) {
             const m = {
@@ -2451,8 +2781,25 @@ jobs:
                       ),
                     ),
                     const Spacer(),
-                    Glass(r: 10, p: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), c: Text(s.city, style: const TextStyle(fontSize: 12, color: cGr))),
-                    IconButton(icon: const Icon(Icons.my_location, color: cCy, size: 20), onPressed: s.detectLoc),
+                    GestureDetector(
+                      onTap: () => showCityPicker(context),
+                      child: Glass(
+                        r: 10,
+                        bc: cCy.withOpacity(0.35),
+                        p: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        c: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.location_on_outlined, color: cCy, size: 14),
+                            const SizedBox(width: 3),
+                            Text(s.city, style: TextStyle(fontSize: 12, color: isLight ? Colors.black87 : Colors.white, fontWeight: FontWeight.bold)),
+                            const SizedBox(width: 2),
+                            const Icon(Icons.keyboard_arrow_down, color: cGr, size: 15),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(icon: const Icon(Icons.my_location, color: cCy, size: 20), tooltip: 'تحديد موقعي تلقائياً', onPressed: s.detectLoc),
                   ]),
                   const SizedBox(height: 10),
                   Glass(
@@ -2623,7 +2970,7 @@ jobs:
                       const Icon(Icons.mosque, color: cCy, size: 32),
                       const SizedBox(width: 10),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('الصلاة القادمة: ${s.nextName}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        Text('الصلاة القادمة: ${s.nextName} · ${s.city}', style: const TextStyle(fontWeight: FontWeight.bold)),
                         Text('$hh:$mm:$ss متبقٍ', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold, fontSize: 15)),
                       ])),
                       Text('${nextT.hour}:${nextT.minute.toString().padLeft(2, '0')}', style: const TextStyle(color: cGo, fontWeight: FontWeight.bold)),
@@ -3113,7 +3460,7 @@ jobs:
                       textDirection: TextDirection.ltr,
                       child: Text('1 $to = ${(s.usdTo(from) / s.usdTo(to)).toStringAsFixed(4)} $from', style: const TextStyle(color: cGr, fontSize: 12)),
                     ),
-                    Text('السعر: ${s.mkt.toStringAsFixed(2)} · ${s.rateSource} · ${s.online ? s.lastUpdateStr : "محلي"}', style: TextStyle(color: s.online ? cGe : cGo, fontSize: 11)),
+                    Text('السعر: ${s.mkt.toStringAsFixed(2)} · ${s.city} · ${s.online ? s.lastUpdateStr : "محلي"}', style: TextStyle(color: s.online ? cGe : cGo, fontSize: 11)),
                   ]),
                 ),
                 const SizedBox(height: 12),
@@ -3409,7 +3756,7 @@ jobs:
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(color: const Color(0xFF0A2E4A), borderRadius: BorderRadius.circular(10)),
-                        child: const Text('v3.5', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
+                        child: const Text('v3.6', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
                       ),
                     ]),
                   ),
@@ -3422,6 +3769,7 @@ jobs:
                   _sec('التخصيص'),
                   _grp([
                     _row(context, Icons.mosque, T('prayer'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrayerScreen()))),
+                    _row(context, Icons.location_on_outlined, 'اختيار الموقع / المدينة', () => showCityPicker(context)),
                     _row(context, Icons.language, T('lang'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LangScreen()))),
                     _row(context, Icons.dark_mode_outlined, T('theme'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ThemeScreen()))),
                     _row(context, Icons.settings_outlined, T('settings'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()))),
@@ -3440,13 +3788,13 @@ jobs:
                   _sec('عن التطبيق'),
                   _grp([
                     _row(context, Icons.article_outlined, 'المنهجية', () => _msg(context, 'المنهجية والمصادر', 'يتزامن سعر الدولار مباشرة مع SYPNow API عند إضافة المفتاح، مع مصادر احتياطية من open.er-api.com وexchangerate-api.com وcurrency-api، والذهب والفضة من gold-api.com، والعملات الرقمية من coingecko.com، مع حساب مواقيت الصلاة فلكياً.')),
-                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.5\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
+                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.6\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
                     _row(context, Icons.privacy_tip_outlined, 'الخصوصية', () => _msg(context, 'الخصوصية', 'جميع بياناتك محفوظة محلياً على هاتفك فقط ولا تُرسل لأي خادم.')),
                     _row(context, Icons.description_outlined, 'الشروط', () => _msg(context, 'الشروط', 'الأسعار المعروضة لأغراض المعلومات فقط ولا تُعد نصيحة استثمارية.')),
                     _row(context, Icons.info_outline, 'إخلاء المسؤولية', () => _msg(context, 'إخلاء المسؤولية', 'المستخدم مسؤول عن التحقق من الأسعار الرسمية قبل أي تعامل مالي.')),
                   ]),
                   const SizedBox(height: 12),
-                  const Center(child: Text('الإصدار 3.5.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
+                  const Center(child: Text('الإصدار 3.6.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
                 ],
               );
             }
@@ -3895,30 +4243,24 @@ jobs:
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  Text('موقعي الحالي · ${s.city}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                  Text('آخر تحديث: ${s.lastUpdateStr}', style: const TextStyle(fontSize: 11, color: cGr)),
+                                  Text('${s.manualLoc ? "الموقع اليدوي" : "موقعي الحالي"} · ${s.city}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                  Text('الإحداثيات: ${s.lat.toStringAsFixed(3)}, ${s.lon.toStringAsFixed(3)}', style: const TextStyle(fontSize: 11, color: cGr)),
                                 ]),
                               ),
-                              GestureDetector(onTap: s.detectLoc, child: const Text('تحديث', style: TextStyle(color: cCy, fontWeight: FontWeight.bold))),
+                              TextButton(onPressed: () => _showCustomLocDialog(context), child: const Text('مخصص', style: TextStyle(color: cGold, fontWeight: FontWeight.bold, fontSize: 12))),
+                              GestureDetector(onTap: s.detectLoc, child: const Text('GPS', style: TextStyle(color: cCy, fontWeight: FontWeight.bold))),
                             ]),
                             const Divider(color: cBrd),
                             const Text('أو اختر مدينة', style: TextStyle(fontSize: 12, color: cGr)),
                             const SizedBox(height: 8),
                             Wrap(spacing: 6, runSpacing: 6, children: List.generate(kCities.length, (i) {
+                              final bool sel = !s.useCustomCoords && s.ci == i;
                               return GestureDetector(
-                                onTap: () {
-                                  s.ci = i;
-                                  s.lat = (kCities[i]['la'] as num).toDouble();
-                                  s.lon = (kCities[i]['lo'] as num).toDouble();
-                                  s.save();
-                                  s.schedAdhan();
-                                  s.pushWidget();
-                                  s.notifyListeners();
-                                },
+                                onTap: () => s.setCity(i),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  decoration: BoxDecoration(color: s.ci == i ? cCy.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(20), border: Border.all(color: s.ci == i ? cCy : cBrd)),
-                                  child: Text(kCities[i]['n'] as String, style: TextStyle(fontSize: 12, color: s.ci == i ? cCy : Colors.white)),
+                                  decoration: BoxDecoration(color: sel ? cCy.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(20), border: Border.all(color: sel ? cCy : cBrd)),
+                                  child: Text(kCities[i]['n'] as String, style: TextStyle(fontSize: 12, color: sel ? cCy : Colors.white)),
                                 ),
                               );
                             })),
@@ -4049,6 +4391,13 @@ jobs:
                       children: [
                         Glass(
                           c: Column(children: [
+                            ListTile(
+                              leading: const Icon(Icons.location_on_outlined, color: cCy),
+                              title: const Text('اختيار الموقع / المدينة'),
+                              subtitle: Text('${st.city} (${st.manualLoc ? "اختيار يدوي" : "تلقائي GPS"})', style: const TextStyle(fontSize: 12, color: cGr)),
+                              trailing: const Icon(Icons.keyboard_arrow_left, color: cGr),
+                              onTap: () => showCityPicker(context),
+                            ),
                             ListTile(
                               leading: const Icon(Icons.vpn_key_outlined, color: cCy),
                               title: const Text('مفتاح SYPNow API (المزامنة المباشرة)'),

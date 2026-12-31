@@ -16,8 +16,7 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Cache Gradle
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
@@ -26,12 +25,6 @@ jobs:
           restore-keys: |
             lirati-gradle-${{ runner.os }}-
 
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.5'
-          channel: 'stable'
-          cache: true
-
       - name: Configure Gradle Mirror
         run: |
           mkdir -p ~/.gradle/init.d
@@ -39,35 +32,38 @@ jobs:
           def mirrorCentral = { repos ->
               repos.all { repo ->
                   if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
-                      def u = repo.url?.toString() ?: ''
+                      def u = repo.url.toString()
                       if (u.startsWith('https://repo.maven.apache.org/maven2') ||
-                          u.startsWith('https://repo1.maven.org/maven2') ||
                           u.startsWith('http://repo.maven.apache.org/maven2') ||
+                          u.startsWith('https://repo1.maven.org/maven2') ||
                           u.startsWith('http://repo1.maven.org/maven2')) {
-                          repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+                          repo.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
                       }
                   }
               }
           }
 
-          gradle.beforeSettings { settings ->
-              mirrorCentral(settings.pluginManagement.repositories)
+          gradle.beforeSettings { s ->
+              mirrorCentral(s.pluginManagement.repositories)
+              mirrorCentral(s.dependencyResolutionManagement.repositories)
           }
 
-          gradle.settingsEvaluated { settings ->
-              mirrorCentral(settings.pluginManagement.repositories)
-              try {
-                  mirrorCentral(settings.dependencyResolutionManagement.repositories)
-              } catch (Throwable ignored) {}
+          gradle.settingsEvaluated { s ->
+              mirrorCentral(s.pluginManagement.repositories)
+              mirrorCentral(s.dependencyResolutionManagement.repositories)
           }
 
-          gradle.allprojects { proj ->
-              proj.buildscript {
-                  mirrorCentral(repositories)
-              }
-              mirrorCentral(proj.repositories)
+          gradle.allprojects { p ->
+              mirrorCentral(p.buildscript.repositories)
+              mirrorCentral(p.repositories)
           }
           EOF
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
 
       - name: Create Project
         run: flutter create --org com.osama --project-name lirati lirati
@@ -78,7 +74,7 @@ jobs:
           name: lirati
           description: Lirati Premium Syria Prices
           publish_to: 'none'
-          version: 3.3.0+6
+          version: 3.5.0+9
           environment:
             sdk: '>=3.0.0 <4.0.0'
           dependencies:
@@ -134,19 +130,19 @@ jobs:
 
           class MainActivity : FlutterActivity() {
               private val CH = "com.osama.lirati/native"
-              private val mainHandler = Handler(Looper.getMainLooper())
               private var methodChannel: MethodChannel? = null
               private var ovView: LinearLayout? = null
               private var ovText: TextView? = null
               private var netCallback: ConnectivityManager.NetworkCallback? = null
               private var lastNet: Boolean? = null
+              private val mainHandler = Handler(Looper.getMainLooper())
 
               private fun isNetConnected(): Boolean {
                   return try {
                       val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                       if (Build.VERSION.SDK_INT >= 23) {
-                          val net = cm.activeNetwork ?: return false
-                          val caps = cm.getNetworkCapabilities(net) ?: return false
+                          val nw = cm.activeNetwork ?: return false
+                          val caps = cm.getNetworkCapabilities(nw) ?: return false
                           caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                       } else {
                           @Suppress("DEPRECATION")
@@ -159,11 +155,13 @@ jobs:
                   }
               }
 
-              private fun notifyNet(conn: Boolean) {
-                  mainHandler.post {
-                      if (lastNet != conn) {
-                          lastNet = conn
-                          methodChannel?.invokeMethod("networkChanged", conn)
+              private fun pushNetworkState(conn: Boolean) {
+                  if (lastNet != conn) {
+                      lastNet = conn
+                      mainHandler.post {
+                          try {
+                              methodChannel?.invokeMethod("networkChanged", conn)
+                          } catch (_: Exception) {}
                       }
                   }
               }
@@ -224,17 +222,46 @@ jobs:
                                   startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                                   r.success(false)
                               } else {
-                                  showOv(txt); r.success(true)
+                                  showOv(txt)
+                                  r.success(true)
                               }
                           }
-                          "updateOverlay" -> { ovText?.text = c.argument<String>("text") ?: ""; r.success(true) }
-                          "hideOverlay" -> { hideOv(); r.success(true) }
+                          "updateOverlay" -> {
+                              ovText?.text = c.argument<String>("text") ?: ""
+                              r.success(true)
+                          }
+                          "hideOverlay" -> {
+                              hideOv()
+                              r.success(true)
+                          }
                           "updateWidget" -> {
                               getSharedPreferences("LiratiWidget", 0).edit()
-                                  .putString("u", c.argument<String>("usd") ?: "142.38")
-                                  .putString("g", c.argument<String>("gold") ?: "14500")
-                                  .putString("c", c.argument<String>("city") ?: "دمشق").apply()
-                              LiratiWidgetProvider.updateAll(this)
+                                  .putString("u", c.argument<String>("usd") ?: "142.13")
+                                  .putString("oldSyp", c.argument<String>("oldSyp") ?: "14,213")
+                                  .putString("buy", c.argument<String>("buy") ?: "141.75")
+                                  .putString("sell", c.argument<String>("sell") ?: "142.5")
+                                  .putString("off", c.argument<String>("off") ?: "138")
+                                  .putString("spread", c.argument<String>("spread") ?: "+2.99%")
+                                  .putString("g", c.argument<String>("gold") ?: "14,509")
+                                  .putString("g24", c.argument<String>("gold24") ?: "16,582")
+                                  .putString("g18", c.argument<String>("gold18") ?: "12,436")
+                                  .putString("gUsd", c.argument<String>("goldUsd") ?: "102.08")
+                                  .putString("silver", c.argument<String>("silver") ?: "142.6")
+                                  .putString("eur", c.argument<String>("eur") ?: "154.49")
+                                  .putString("tryRate", c.argument<String>("tryRate") ?: "4.12")
+                                  .putString("sar", c.argument<String>("sar") ?: "37.90")
+                                  .putString("aed", c.argument<String>("aed") ?: "38.70")
+                                  .putString("c", c.argument<String>("city") ?: "دمشق")
+                                  .putString("upd", c.argument<String>("updated") ?: "الآن")
+                                  .putString("fajr", c.argument<String>("fajr") ?: "5:05")
+                                  .putString("dhuhr", c.argument<String>("dhuhr") ?: "11:40")
+                                  .putString("asr", c.argument<String>("asr") ?: "14:25")
+                                  .putString("maghrib", c.argument<String>("maghrib") ?: "16:40")
+                                  .putString("isha", c.argument<String>("isha") ?: "18:05")
+                                  .putString("nextName", c.argument<String>("nextName") ?: "الفجر")
+                                  .putString("nextTime", c.argument<String>("nextTime") ?: "5:05")
+                                  .apply()
+                              WidgetUpdater.updateAllWidgets(this)
                               r.success(true)
                           }
                           "copyText" -> {
@@ -258,20 +285,19 @@ jobs:
 
                   try {
                       val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                      lastNet = isNetConnected()
                       val cb = object : ConnectivityManager.NetworkCallback() {
                           override fun onAvailable(network: Network) {
-                              notifyNet(true)
+                              pushNetworkState(true)
                           }
-
-                          override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                              val hasNet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                              notifyNet(hasNet)
-                          }
-
                           override fun onLost(network: Network) {
                               mainHandler.postDelayed({
-                                  notifyNet(isNetConnected())
-                              }, 500)
+                                  pushNetworkState(isNetConnected())
+                              }, 400)
+                          }
+                          override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                              val hasNet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                              pushNetworkState(hasNet)
                           }
                       }
                       netCallback = cb
@@ -283,15 +309,12 @@ jobs:
                               .build()
                           cm.registerNetworkCallback(req, cb)
                       }
-                      lastNet = isNetConnected()
                   } catch (_: Exception) {}
               }
 
               override fun onResume() {
                   super.onResume()
-                  val conn = isNetConnected()
-                  lastNet = conn
-                  methodChannel?.invokeMethod("networkChanged", conn)
+                  pushNetworkState(isNetConnected())
               }
 
               override fun onDestroy() {
@@ -325,16 +348,26 @@ jobs:
                           val l = lm.getLastKnownLocation(p)
                           if (l != null && (best == null || l.accuracy < best.accuracy)) best = l
                       }
-                      if (best != null) { r.success(mapOf("lat" to best.latitude, "lon" to best.longitude)); return }
+                      if (best != null) {
+                          r.success(mapOf("lat" to best.latitude, "lon" to best.longitude))
+                          return
+                      }
                       val prov = if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
                       var done = false
+                      @Suppress("DEPRECATION")
                       lm.requestSingleUpdate(prov, object : LocationListener {
                           override fun onLocationChanged(l: Location) {
-                              if (!done) { done = true; r.success(mapOf("lat" to l.latitude, "lon" to l.longitude)) }
+                              if (!done) {
+                                  done = true
+                                  r.success(mapOf("lat" to l.latitude, "lon" to l.longitude))
+                              }
                           }
                       }, Looper.getMainLooper())
                       mainHandler.postDelayed({
-                          if (!done) { done = true; r.success(mapOf("lat" to 33.5138, "lon" to 36.2765)) }
+                          if (!done) {
+                              done = true
+                              r.success(mapOf("lat" to 33.5138, "lon" to 36.2765))
+                          }
                       }, 4000)
                   } catch (_: Exception) {
                       r.success(mapOf("lat" to 33.5138, "lon" to 36.2765))
@@ -342,7 +375,10 @@ jobs:
               }
 
               private fun showOv(text: String) {
-                  if (ovView != null) { ovText?.text = text; return }
+                  if (ovView != null) {
+                      ovText?.text = text
+                      return
+                  }
                   val wm = getSystemService(WINDOW_SERVICE) as WindowManager
                   val ll = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -361,22 +397,41 @@ jobs:
                   ll.addView(tv)
                   val tp = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
                   val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, tp, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
-                      gravity = Gravity.TOP or Gravity.START; x = 50; y = 160
+                      gravity = Gravity.TOP or Gravity.START
+                      x = 50
+                      y = 160
                   }
-                  var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
+                  var ix = 0
+                  var iy = 0
+                  var tx = 0f
+                  var ty = 0f
                   ll.setOnTouchListener { _, e ->
                       when (e.action) {
-                          MotionEvent.ACTION_DOWN -> { ix = lp.x; iy = lp.y; tx = e.rawX; ty = e.rawY; true }
-                          MotionEvent.ACTION_MOVE -> { lp.x = ix + (e.rawX - tx).toInt(); lp.y = iy + (e.rawY - ty).toInt(); wm.updateViewLayout(ll, lp); true }
+                          MotionEvent.ACTION_DOWN -> {
+                              ix = lp.x
+                              iy = lp.y
+                              tx = e.rawX
+                              ty = e.rawY
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              lp.x = ix + (e.rawX - tx).toInt()
+                              lp.y = iy + (e.rawY - ty).toInt()
+                              wm.updateViewLayout(ll, lp)
+                              true
+                          }
                           else -> false
                       }
                   }
-                  wm.addView(ll, lp); ovView = ll; ovText = tv
+                  wm.addView(ll, lp)
+                  ovView = ll
+                  ovText = tv
               }
 
               private fun hideOv() {
                   ovView?.let { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) }
-                  ovView = null; ovText = null
+                  ovView = null
+                  ovText = null
               }
           }
 
@@ -390,24 +445,150 @@ jobs:
               }
           }
 
-          class LiratiWidgetProvider : AppWidgetProvider() {
+          object WidgetUpdater {
+              fun openAppIntent(c: Context): PendingIntent {
+                  val i = Intent(c, MainActivity::class.java).apply {
+                      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                  }
+                  val fl = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE else PendingIntent.FLAG_UPDATE_CURRENT
+                  return PendingIntent.getActivity(c, 0, i, fl)
+              }
+
+              fun trigger(c: Context, cls: Class<*>) {
+                  val ids = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, cls))
+                  if (ids.isEmpty()) return
+                  val i = Intent(c, cls).apply {
+                      action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                      putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                  }
+                  c.sendBroadcast(i)
+              }
+
+              fun updateAllWidgets(c: Context) {
+                  trigger(c, LiratiSmallWidgetProvider::class.java)
+                  trigger(c, LiratiWidgetProvider::class.java)
+                  trigger(c, LiratiBoardWidgetProvider::class.java)
+                  trigger(c, LiratiGoldWidgetProvider::class.java)
+                  trigger(c, LiratiPrayerWidgetProvider::class.java)
+                  trigger(c, LiratiPrayerSmallWidgetProvider::class.java)
+              }
+          }
+
+          // 1. ويدجت صغير (2x1) - الدولار
+          class LiratiSmallWidgetProvider : AppWidgetProvider() {
               override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
                   val p = c.getSharedPreferences("LiratiWidget", 0)
+                  val pi = WidgetUpdater.openAppIntent(c)
                   for (id in ids) {
-                      val v = RemoteViews(c.packageName, R.layout.lirati_widget)
-                      v.setTextViewText(R.id.w_city, "ليرتي · " + p.getString("c", "دمشق"))
-                      v.setTextViewText(R.id.w_usd, p.getString("u", "142.38"))
-                      v.setTextViewText(R.id.w_gold, "ذهب 21: " + p.getString("g", "14500"))
+                      val v = RemoteViews(c.packageName, R.layout.lirati_widget_small)
+                      v.setOnClickPendingIntent(R.id.ws_root, pi)
+                      v.setTextViewText(R.id.ws_city, "ليرتي · " + (p.getString("c", "دمشق") ?: "دمشق"))
+                      v.setTextViewText(R.id.ws_usd, p.getString("u", "142.13") ?: "142.13")
+                      v.setTextViewText(R.id.ws_spread, p.getString("spread", "+2.99%") ?: "+2.99%")
                       m.updateAppWidget(id, v)
                   }
               }
-              companion object {
-                  fun updateAll(c: Context) {
-                      val i = Intent(c, LiratiWidgetProvider::class.java).apply {
-                          action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                          putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, LiratiWidgetProvider::class.java)))
-                      }
-                      c.sendBroadcast(i)
+          }
+
+          // 2. ويدجت متوسط (3x2) - الدولار والذهب
+          class LiratiWidgetProvider : AppWidgetProvider() {
+              override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
+                  val p = c.getSharedPreferences("LiratiWidget", 0)
+                  val pi = WidgetUpdater.openAppIntent(c)
+                  for (id in ids) {
+                      val v = RemoteViews(c.packageName, R.layout.lirati_widget)
+                      v.setOnClickPendingIntent(R.id.w_root, pi)
+                      v.setTextViewText(R.id.w_city, "ليرتي · " + (p.getString("c", "دمشق") ?: "دمشق"))
+                      v.setTextViewText(R.id.w_usd, p.getString("u", "142.13") ?: "142.13")
+                      v.setTextViewText(R.id.w_old, "= " + (p.getString("oldSyp", "14,213") ?: "14,213") + " ل.س قديمة")
+                      v.setTextViewText(R.id.w_buy, "شراء: " + (p.getString("buy", "141.75") ?: "141.75"))
+                      v.setTextViewText(R.id.w_sell, "مبيع: " + (p.getString("sell", "142.5") ?: "142.5"))
+                      v.setTextViewText(R.id.w_off, "رسمي " + (p.getString("off", "138") ?: "138") + "  |  " + (p.getString("spread", "+2.99%") ?: "+2.99%"))
+                      v.setTextViewText(R.id.w_gold, "ذهب 21: " + (p.getString("g", "14,509") ?: "14,509") + " ل.س")
+                      m.updateAppWidget(id, v)
+                  }
+              }
+          }
+
+          // 3. ويدجت كبير (4x3) - لوحة العملات الشاملة
+          class LiratiBoardWidgetProvider : AppWidgetProvider() {
+              override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
+                  val p = c.getSharedPreferences("LiratiWidget", 0)
+                  val pi = WidgetUpdater.openAppIntent(c)
+                  for (id in ids) {
+                      val v = RemoteViews(c.packageName, R.layout.lirati_widget_board)
+                      v.setOnClickPendingIntent(R.id.wb_root, pi)
+                      v.setTextViewText(R.id.wb_city, "ليرتي · " + (p.getString("c", "دمشق") ?: "دمشق"))
+                      v.setTextViewText(R.id.wb_upd, p.getString("upd", "الآن") ?: "الآن")
+                      v.setTextViewText(R.id.wb_usd, p.getString("u", "142.13") ?: "142.13")
+                      v.setTextViewText(R.id.wb_off, "السعر الرسمي " + (p.getString("off", "138") ?: "138"))
+                      v.setTextViewText(R.id.wb_spread, "فرق السوق " + (p.getString("spread", "+2.99%") ?: "+2.99%"))
+                      v.setTextViewText(R.id.wb_buy, "شراء " + (p.getString("buy", "141.75") ?: "141.75"))
+                      v.setTextViewText(R.id.wb_sell, "مبيع " + (p.getString("sell", "142.5") ?: "142.5"))
+                      v.setTextViewText(R.id.wb_eur, p.getString("eur", "154.49") ?: "154.49")
+                      v.setTextViewText(R.id.wb_try, p.getString("tryRate", "4.12") ?: "4.12")
+                      v.setTextViewText(R.id.wb_sar, p.getString("sar", "37.90") ?: "37.90")
+                      v.setTextViewText(R.id.wb_aed, p.getString("aed", "38.70") ?: "38.70")
+                      v.setTextViewText(R.id.wb_gold21, (p.getString("g", "14,509") ?: "14,509") + " ل.س")
+                      v.setTextViewText(R.id.wb_gold24, (p.getString("g24", "16,582") ?: "16,582") + " ل.س")
+                      m.updateAppWidget(id, v)
+                  }
+              }
+          }
+
+          // 4. ويدجت الذهب والفضة (3x2)
+          class LiratiGoldWidgetProvider : AppWidgetProvider() {
+              override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
+                  val p = c.getSharedPreferences("LiratiWidget", 0)
+                  val pi = WidgetUpdater.openAppIntent(c)
+                  for (id in ids) {
+                      val v = RemoteViews(c.packageName, R.layout.lirati_widget_gold)
+                      v.setOnClickPendingIntent(R.id.wg_root, pi)
+                      v.setTextViewText(R.id.wg_city, "الذهب · " + (p.getString("c", "دمشق") ?: "دمشق"))
+                      v.setTextViewText(R.id.wg_g21, p.getString("g", "14,509") ?: "14,509")
+                      v.setTextViewText(R.id.wg_g21usd, "عيار 21 · $" + (p.getString("gUsd", "102.08") ?: "102.08"))
+                      v.setTextViewText(R.id.wg_g24, p.getString("g24", "16,582") ?: "16,582")
+                      v.setTextViewText(R.id.wg_g18, p.getString("g18", "12,436") ?: "12,436")
+                      v.setTextViewText(R.id.wg_silver, p.getString("silver", "142.6") ?: "142.6")
+                      m.updateAppWidget(id, v)
+                  }
+              }
+          }
+
+          // 5. ويدجت مواقيت الصلاة الكامل (4x2)
+          class LiratiPrayerWidgetProvider : AppWidgetProvider() {
+              override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
+                  val p = c.getSharedPreferences("LiratiWidget", 0)
+                  val pi = WidgetUpdater.openAppIntent(c)
+                  for (id in ids) {
+                      val v = RemoteViews(c.packageName, R.layout.lirati_widget_prayer)
+                      v.setOnClickPendingIntent(R.id.wp_root, pi)
+                      v.setTextViewText(R.id.wp_city, "مواقيت الصلاة · " + (p.getString("c", "دمشق") ?: "دمشق"))
+                      v.setTextViewText(R.id.wp_next, "القادمة: " + (p.getString("nextName", "الفجر") ?: "الفجر") + " " + (p.getString("nextTime", "5:05") ?: "5:05"))
+                      v.setTextViewText(R.id.wp_fajr, p.getString("fajr", "5:05") ?: "5:05")
+                      v.setTextViewText(R.id.wp_dhuhr, p.getString("dhuhr", "11:40") ?: "11:40")
+                      v.setTextViewText(R.id.wp_asr, p.getString("asr", "14:25") ?: "14:25")
+                      v.setTextViewText(R.id.wp_maghrib, p.getString("maghrib", "16:40") ?: "16:40")
+                      v.setTextViewText(R.id.wp_isha, p.getString("isha", "18:05") ?: "18:05")
+                      m.updateAppWidget(id, v)
+                  }
+              }
+          }
+
+          // 6. ويدجت الصلاة القادمة الصغير (2x2)
+          class LiratiPrayerSmallWidgetProvider : AppWidgetProvider() {
+              override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
+                  val p = c.getSharedPreferences("LiratiWidget", 0)
+                  val pi = WidgetUpdater.openAppIntent(c)
+                  for (id in ids) {
+                      val v = RemoteViews(c.packageName, R.layout.lirati_widget_prayer_small)
+                      v.setOnClickPendingIntent(R.id.wps_root, pi)
+                      v.setTextViewText(R.id.wps_city, p.getString("c", "دمشق") ?: "دمشق")
+                      v.setTextViewText(R.id.wps_next_name, p.getString("nextName", "الفجر") ?: "الفجر")
+                      v.setTextViewText(R.id.wps_next_time, p.getString("nextTime", "5:05") ?: "5:05")
+                      v.setTextViewText(R.id.wps_fajr, "فجر " + (p.getString("fajr", "5:05") ?: "5:05"))
+                      v.setTextViewText(R.id.wps_maghrib, "مغرب " + (p.getString("maghrib", "16:40") ?: "16:40"))
+                      m.updateAppWidget(id, v)
                   }
               }
           }
@@ -416,32 +597,301 @@ jobs:
       - name: Write Android Resources & Manifest
         run: |
           mkdir -p lirati/android/app/src/main/res/layout lirati/android/app/src/main/res/xml lirati/android/app/src/main/res/drawable
-          cat > lirati/android/app/src/main/res/layout/lirati_widget.xml << 'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:layout_width="match_parent" android:layout_height="match_parent"
-              android:orientation="vertical" android:background="@drawable/widget_bg" android:padding="14dp">
-              <TextView android:id="@+id/w_city" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ليرتي · دمشق" android:textColor="#00E5FF" android:textSize="12sp" android:textStyle="bold"/>
-              <TextView android:id="@+id/w_usd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="142.38" android:textColor="#FFFFFF" android:textSize="26sp" android:textStyle="bold"/>
-              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="دولار / ل.س جديدة" android:textColor="#9CB0D4" android:textSize="10sp"/>
-              <TextView android:id="@+id/w_gold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="ذهب 21: 14,500 ل.س" android:textColor="#FFB74D" android:textSize="12sp" android:textStyle="bold"/>
-          </LinearLayout>
-          EOF
+
           cat > lirati/android/app/src/main/res/drawable/widget_bg.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-              <gradient android:startColor="#EE0E2A6D" android:endColor="#EE050B18" android:angle="135"/>
+              <gradient android:startColor="#F00D2A6B" android:endColor="#F0060C1F" android:angle="135"/>
               <corners android:radius="22dp"/>
-              <stroke android:width="1.5dp" android:color="#5500E5FF"/>
+              <stroke android:width="1.2dp" android:color="#5500E5FF"/>
           </shape>
           EOF
+
+          cat > lirati/android/app/src/main/res/drawable/widget_bg_gold.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient android:startColor="#F0332408" android:endColor="#F00C1022" android:angle="135"/>
+              <corners android:radius="22dp"/>
+              <stroke android:width="1.2dp" android:color="#88FFCA42"/>
+          </shape>
+          EOF
+
+          cat > lirati/android/app/src/main/res/drawable/widget_bg_prayer.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient android:startColor="#F008312E" android:endColor="#F0061224" android:angle="135"/>
+              <corners android:radius="22dp"/>
+              <stroke android:width="1.2dp" android:color="#6600E676"/>
+          </shape>
+          EOF
+
+          cat > lirati/android/app/src/main/res/drawable/widget_chip.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#22FFFFFF"/>
+              <corners android:radius="10dp"/>
+              <stroke android:width="0.7dp" android:color="#33FFFFFF"/>
+          </shape>
+          EOF
+
+          cat > lirati/android/app/src/main/res/drawable/widget_chip_gold.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#22FFCA42"/>
+              <corners android:radius="10dp"/>
+              <stroke android:width="0.7dp" android:color="#55FFCA42"/>
+          </shape>
+          EOF
+
+          cat > lirati/android/app/src/main/res/layout/lirati_widget_small.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/ws_root"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:gravity="center_vertical"
+              android:background="@drawable/widget_bg" android:padding="12dp">
+              <TextView android:id="@+id/ws_city" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:text="ليرتي · دمشق" android:textColor="#00E5FF" android:textSize="11sp" android:textStyle="bold" android:maxLines="1"/>
+              <TextView android:id="@+id/ws_usd" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:text="142.13" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold" android:maxLines="1"/>
+              <TextView android:id="@+id/ws_spread" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:text="+2.99%" android:textColor="#FFCA42" android:textSize="11sp" android:textStyle="bold" android:maxLines="1"/>
+          </LinearLayout>
+          EOF
+
+          cat > lirati/android/app/src/main/res/layout/lirati_widget.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/w_root"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:background="@drawable/widget_bg" android:padding="14dp">
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                  <TextView android:id="@+id/w_city" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="ليرتي · دمشق" android:textColor="#00E5FF" android:textSize="12sp" android:textStyle="bold" android:maxLines="1"/>
+                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:text="USD/SYP" android:textColor="#9CB0D4" android:textSize="10sp" android:textStyle="bold"/>
+              </LinearLayout>
+              <TextView android:id="@+id/w_usd" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:text="142.13" android:textColor="#FFFFFF" android:textSize="28sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/w_old" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:text="= 14,213 ل.س قديمة" android:textColor="#B8C9E8" android:textSize="11sp"/>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="6dp">
+                  <TextView android:id="@+id/w_buy" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:background="@drawable/widget_chip" android:padding="5dp" android:gravity="center"
+                      android:text="شراء: 141.75" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" android:layout_marginRight="4dp"/>
+                  <TextView android:id="@+id/w_sell" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:background="@drawable/widget_chip" android:padding="5dp" android:gravity="center"
+                      android:text="مبيع: 142.5" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" android:layout_marginLeft="4dp"/>
+              </LinearLayout>
+              <TextView android:id="@+id/w_off" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:layout_marginTop="5dp" android:text="رسمي 138  |  +2.99%" android:textColor="#FFCA42" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+              <TextView android:id="@+id/w_gold" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:layout_marginTop="3dp" android:text="ذهب 21: 14,509 ل.س" android:textColor="#FFB74D" android:textSize="11sp" android:textStyle="bold" android:gravity="center"/>
+          </LinearLayout>
+          EOF
+
+          cat > lirati/android/app/src/main/res/layout/lirati_widget_board.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/wb_root"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:background="@drawable/widget_bg" android:padding="14dp">
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                  <TextView android:id="@+id/wb_city" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="ليرتي · دمشق" android:textColor="#00E5FF" android:textSize="13sp" android:textStyle="bold"/>
+                  <TextView android:id="@+id/wb_upd" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:text="الآن" android:textColor="#00E676" android:textSize="10sp" android:textStyle="bold"/>
+              </LinearLayout>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp">
+                  <TextView android:id="@+id/wb_usd" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="142.13" android:textColor="#FFFFFF" android:textSize="30sp" android:textStyle="bold"/>
+                  <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="end">
+                      <TextView android:id="@+id/wb_buy" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:text="شراء 141.75" android:textColor="#C8D8F2" android:textSize="11sp"/>
+                      <TextView android:id="@+id/wb_sell" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:text="مبيع 142.5" android:textColor="#C8D8F2" android:textSize="11sp"/>
+                  </LinearLayout>
+              </LinearLayout>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+                  android:background="@drawable/widget_chip" android:paddingLeft="10dp" android:paddingRight="10dp" android:paddingTop="5dp" android:paddingBottom="5dp" android:layout_marginTop="6dp">
+                  <TextView android:id="@+id/wb_spread" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="فرق السوق +2.99%" android:textColor="#FFCA42" android:textSize="11sp" android:textStyle="bold"/>
+                  <TextView android:id="@+id/wb_off" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:text="السعر الرسمي 138" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
+              </LinearLayout>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="8dp">
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="5dp" android:layout_marginRight="3dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="EUR" android:textColor="#9CB0D4" android:textSize="9sp"/>
+                      <TextView android:id="@+id/wb_eur" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="154.49" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="5dp" android:layout_marginLeft="2dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="TRY" android:textColor="#9CB0D4" android:textSize="9sp"/>
+                      <TextView android:id="@+id/wb_try" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="4.12" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="5dp" android:layout_marginLeft="2dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SAR" android:textColor="#9CB0D4" android:textSize="9sp"/>
+                      <TextView android:id="@+id/wb_sar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="37.90" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="5dp" android:layout_marginLeft="3dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="AED" android:textColor="#9CB0D4" android:textSize="9sp"/>
+                      <TextView android:id="@+id/wb_aed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="38.70" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
+                  </LinearLayout>
+              </LinearLayout>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="8dp">
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip_gold" android:padding="6dp" android:layout_marginRight="3dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ذهب 21" android:textColor="#FFCA42" android:textSize="10sp"/>
+                      <TextView android:id="@+id/wb_gold21" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="14,509 ل.س" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip_gold" android:padding="6dp" android:layout_marginLeft="3dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ذهب 24" android:textColor="#FFCA42" android:textSize="10sp"/>
+                      <TextView android:id="@+id/wb_gold24" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="16,582 ل.س" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                  </LinearLayout>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat > lirati/android/app/src/main/res/layout/lirati_widget_gold.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/wg_root"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:background="@drawable/widget_bg_gold" android:padding="13dp">
+              <TextView android:id="@+id/wg_city" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:text="الذهب · دمشق" android:textColor="#FFCA42" android:textSize="12sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/wg_g21" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:text="14,509" android:textColor="#FFFFFF" android:textSize="26sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/wg_g21usd" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:text="عيار 21 · $102.08" android:textColor="#FFE08A" android:textSize="11sp"/>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="7dp">
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip_gold" android:padding="4dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="عيار 24" android:textColor="#FFCA42" android:textSize="9sp"/>
+                      <TextView android:id="@+id/wg_g24" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="16,582" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip_gold" android:padding="4dp" android:layout_marginLeft="2dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="عيار 18" android:textColor="#FFCA42" android:textSize="9sp"/>
+                      <TextView android:id="@+id/wg_g18" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="12,436" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="4dp" android:layout_marginLeft="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="فضة" android:textColor="#B8C9E8" android:textSize="9sp"/>
+                      <TextView android:id="@+id/wg_silver" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="142.6" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                  </LinearLayout>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat > lirati/android/app/src/main/res/layout/lirati_widget_prayer.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/wp_root"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:gravity="center_vertical"
+              android:background="@drawable/widget_bg_prayer" android:padding="13dp">
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                  <TextView android:id="@+id/wp_city" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="مواقيت الصلاة · دمشق" android:textColor="#00E676" android:textSize="12sp" android:textStyle="bold" android:maxLines="1"/>
+                  <TextView android:id="@+id/wp_next" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:background="@drawable/widget_chip" android:paddingLeft="8dp" android:paddingRight="8dp" android:paddingTop="3dp" android:paddingBottom="3dp"
+                      android:text="القادمة: الفجر 5:05" android:textColor="#FFCA42" android:textSize="10sp" android:textStyle="bold"/>
+              </LinearLayout>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="10dp">
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="6dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="العشاء" android:textColor="#9CB0D4" android:textSize="10sp"/>
+                      <TextView android:id="@+id/wp_isha" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="18:05" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="6dp" android:layout_marginLeft="2dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="المغرب" android:textColor="#9CB0D4" android:textSize="10sp"/>
+                      <TextView android:id="@+id/wp_maghrib" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="16:40" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="6dp" android:layout_marginLeft="2dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="العصر" android:textColor="#9CB0D4" android:textSize="10sp"/>
+                      <TextView android:id="@+id/wp_asr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="14:25" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="6dp" android:layout_marginLeft="2dp" android:layout_marginRight="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الظهر" android:textColor="#9CB0D4" android:textSize="10sp"/>
+                      <TextView android:id="@+id/wp_dhuhr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="11:40" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_chip" android:padding="6dp" android:layout_marginLeft="2dp">
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الفجر" android:textColor="#9CB0D4" android:textSize="10sp"/>
+                      <TextView android:id="@+id/wp_fajr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="5:05" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                  </LinearLayout>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat > lirati/android/app/src/main/res/layout/lirati_widget_prayer_small.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/wps_root"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:gravity="center"
+              android:background="@drawable/widget_bg_prayer" android:padding="12dp">
+              <TextView android:id="@+id/wps_city" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:text="دمشق" android:textColor="#00E676" android:textSize="11sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/wps_next_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:text="الفجر" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
+              <TextView android:id="@+id/wps_next_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:text="5:05" android:textColor="#FFCA42" android:textSize="22sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/wps_fajr" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:text="فجر 5:05" android:textColor="#B8C9E8" android:textSize="10sp" android:layout_marginTop="2dp"/>
+              <TextView android:id="@+id/wps_maghrib" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:text="مغرب 16:40" android:textColor="#B8C9E8" android:textSize="10sp"/>
+          </LinearLayout>
+          EOF
+
+          cat > lirati/android/app/src/main/res/xml/lirati_widget_small_info.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="110dp" android:minHeight="56dp"
+              android:minResizeWidth="110dp" android:minResizeHeight="48dp"
+              android:updatePeriodMillis="1800000" android:initialLayout="@layout/lirati_widget_small"
+              android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />
+          EOF
+
           cat > lirati/android/app/src/main/res/xml/lirati_widget_info.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:minWidth="180dp" android:minHeight="90dp"
+              android:minWidth="180dp" android:minHeight="110dp"
+              android:minResizeWidth="140dp" android:minResizeHeight="90dp"
               android:updatePeriodMillis="1800000" android:initialLayout="@layout/lirati_widget"
               android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />
           EOF
+
+          cat > lirati/android/app/src/main/res/xml/lirati_widget_board_info.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="250dp" android:minHeight="180dp"
+              android:minResizeWidth="220dp" android:minResizeHeight="150dp"
+              android:updatePeriodMillis="1800000" android:initialLayout="@layout/lirati_widget_board"
+              android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />
+          EOF
+
+          cat > lirati/android/app/src/main/res/xml/lirati_widget_gold_info.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="180dp" android:minHeight="110dp"
+              android:minResizeWidth="140dp" android:minResizeHeight="90dp"
+              android:updatePeriodMillis="1800000" android:initialLayout="@layout/lirati_widget_gold"
+              android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />
+          EOF
+
+          cat > lirati/android/app/src/main/res/xml/lirati_widget_prayer_info.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="250dp" android:minHeight="96dp"
+              android:minResizeWidth="200dp" android:minResizeHeight="80dp"
+              android:updatePeriodMillis="1800000" android:initialLayout="@layout/lirati_widget_prayer"
+              android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />
+          EOF
+
+          cat > lirati/android/app/src/main/res/xml/lirati_widget_prayer_small_info.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="110dp" android:minHeight="100dp"
+              android:minResizeWidth="100dp" android:minResizeHeight="90dp"
+              android:updatePeriodMillis="1800000" android:initialLayout="@layout/lirati_widget_prayer_small"
+              android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />
+          EOF
+
           cat > lirati/android/app/src/main/AndroidManifest.xml << 'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
@@ -462,9 +912,29 @@ jobs:
                       </intent-filter>
                   </activity>
                   <receiver android:name=".AdhanReceiver" android:exported="false" />
-                  <receiver android:name=".LiratiWidgetProvider" android:exported="true">
+                  <receiver android:name=".LiratiSmallWidgetProvider" android:label="ليرتي · صغير (دولار)" android:exported="true">
+                      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/lirati_widget_small_info" />
+                  </receiver>
+                  <receiver android:name=".LiratiWidgetProvider" android:label="ليرتي · متوسط (دولار وذهب)" android:exported="true">
                       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                       <meta-data android:name="android.appwidget.provider" android:resource="@xml/lirati_widget_info" />
+                  </receiver>
+                  <receiver android:name=".LiratiBoardWidgetProvider" android:label="ليرتي · كبير (لوحة شاملة)" android:exported="true">
+                      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/lirati_widget_board_info" />
+                  </receiver>
+                  <receiver android:name=".LiratiGoldWidgetProvider" android:label="ليرتي · الذهب والفضة" android:exported="true">
+                      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/lirati_widget_gold_info" />
+                  </receiver>
+                  <receiver android:name=".LiratiPrayerWidgetProvider" android:label="ليرتي · مواقيت الصلاة (كامل)" android:exported="true">
+                      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/lirati_widget_prayer_info" />
+                  </receiver>
+                  <receiver android:name=".LiratiPrayerSmallWidgetProvider" android:label="ليرتي · الصلاة القادمة (صغير)" android:exported="true">
+                      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/lirati_widget_prayer_small_info" />
                   </receiver>
                   <meta-data android:name="flutterEmbedding" android:value="2" />
               </application>
@@ -487,9 +957,11 @@ jobs:
           const cBrd = Color(0xFF1E3366);
           const cCy = Color(0xFF00E5FF);
           const cGo = Color(0xFFFFB74D);
+          const cGold = Color(0xFFFFCA42);
           const cGr = Color(0xFF9CB0D4);
           const cRe = Color(0xFFFF5252);
           const cGe = Color(0xFF00E676);
+          const String kBuildSypNowKey = String.fromEnvironment('SYPNOW_API_KEY', defaultValue: '');
 
           const kCities = [
             {'n': 'دمشق', 'la': 33.5138, 'lo': 36.2765, 'sp': 0.0},
@@ -539,18 +1011,51 @@ jobs:
             runApp(const LiratiApp());
           }
 
-          Future<String> getUrl(String url) async {
+          String fmtNum(double v, {int dec = 0}) {
+            final bool neg = v < 0;
+            final String s = v.abs().toStringAsFixed(dec);
+            final List<String> parts = s.split('.');
+            final String ip = parts[0];
+            final StringBuffer buf = StringBuffer();
+            for (int i = 0; i < ip.length; i++) {
+              final int fromEnd = ip.length - i;
+              buf.write(ip[i]);
+              if (fromEnd > 1 && fromEnd % 3 == 1) {
+                buf.write(',');
+              }
+            }
+            if (dec > 0 && parts.length > 1) {
+              buf.write('.');
+              buf.write(parts[1]);
+            }
+            return neg ? '-${buf.toString()}' : buf.toString();
+          }
+
+          String fmtTrim(double v, {int maxDec = 2}) {
+            String s = v.toStringAsFixed(maxDec);
+            if (s.contains('.')) {
+              s = s.replaceAll(RegExp(r'0+$'), '');
+              s = s.replaceAll(RegExp(r'\.$'), '');
+            }
+            return s;
+          }
+
+          Future<String> getUrl(String url, {Map<String, String>? headers}) async {
             final c = HttpClient()..connectionTimeout = const Duration(seconds: 10);
             try {
               final req = await c.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 10));
-              req.headers.set('User-Agent', 'LiratiApp/3.3');
+              req.headers.set(HttpHeaders.userAgentHeader, 'LiratiApp/3.5');
+              req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+              if (headers != null) {
+                headers.forEach((k, v) => req.headers.set(k, v));
+              }
               final res = await req.close().timeout(const Duration(seconds: 10));
               if (res.statusCode != 200) {
                 throw Exception('HTTP ${res.statusCode}');
               }
               return await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 10));
             } finally {
-              c.close();
+              c.close(force: true);
             }
           }
 
@@ -582,8 +1087,8 @@ jobs:
             final dhuhr = 12.0 + 3.0 - lon / 15.0 - eqt;
 
             double aTime(double ang, bool before) {
-              final cosH = ((_sin(ang) - _sin(lat) * _sin(decl)) / (_cos(lat) * _cos(decl))).clamp(-1.0, 1.0);
-              final h = _r2d(math.acos(cosH)) / 15.0;
+              final double cosH = ((_sin(ang) - _sin(lat) * _sin(decl)) / (_cos(lat) * _cos(decl))).clamp(-1.0, 1.0).toDouble();
+              final double h = _r2d(math.acos(cosH)) / 15.0;
               return before ? dhuhr - h : dhuhr + h;
             }
 
@@ -615,9 +1120,70 @@ jobs:
           }
 
           String fmtH(double h) {
-            final hh = h.floor();
-            final mm = ((h - hh) * 60).round().toString().padLeft(2, '0');
-            return '$hh:$mm';
+            int totalMin = (h * 60.0).round() % (24 * 60);
+            if (totalMin < 0) totalMin += 24 * 60;
+            final int hh = totalMin ~/ 60;
+            final int mm = totalMin % 60;
+            return '$hh:${mm.toString().padLeft(2, '0')}';
+          }
+
+          class SyriaNewFlag extends StatelessWidget {
+            final double width;
+            final double height;
+            const SyriaNewFlag({super.key, this.width = 24, this.height = 16});
+
+            @override
+            Widget build(BuildContext context) {
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: Container(
+                  width: width,
+                  height: height,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white.withOpacity(0.28), width: 0.5),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: CustomPaint(painter: _SyriaFlagPainter()),
+                ),
+              );
+            }
+          }
+
+          class _SyriaFlagPainter extends CustomPainter {
+            void _drawStar(Canvas canvas, Offset center, double outerR, Paint paint) {
+              final double innerR = outerR * 0.382;
+              final Path path = Path();
+              for (int i = 0; i < 10; i++) {
+                final double angle = -math.pi / 2.0 + i * math.pi / 5.0;
+                final double r = i.isEven ? outerR : innerR;
+                final double x = center.dx + r * math.cos(angle);
+                final double y = center.dy + r * math.sin(angle);
+                if (i == 0) {
+                  path.moveTo(x, y);
+                } else {
+                  path.lineTo(x, y);
+                }
+              }
+              path.close();
+              canvas.drawPath(path, paint);
+            }
+
+            @override
+            void paint(Canvas canvas, Size size) {
+              final double sh = size.height / 3.0;
+              canvas.drawRect(Rect.fromLTWH(0.0, 0.0, size.width, sh), Paint()..color = const Color(0xFF007A3D));
+              canvas.drawRect(Rect.fromLTWH(0.0, sh, size.width, sh), Paint()..color = Colors.white);
+              canvas.drawRect(Rect.fromLTWH(0.0, sh * 2.0, size.width, sh), Paint()..color = const Color(0xFF111111));
+              final Paint starPaint = Paint()..color = const Color(0xFFCE1126);
+              final double sr = sh * 0.36;
+              final double cy = sh * 1.5;
+              _drawStar(canvas, Offset(size.width * 0.27, cy), sr, starPaint);
+              _drawStar(canvas, Offset(size.width * 0.50, cy), sr, starPaint);
+              _drawStar(canvas, Offset(size.width * 0.73, cy), sr, starPaint);
+            }
+
+            @override
+            bool shouldRepaint(covariant _SyriaFlagPainter oldDelegate) => false;
           }
 
           class St extends ChangeNotifier {
@@ -634,8 +1200,16 @@ jobs:
             bool aM = true;
             bool aI = true;
             int adhanMode = 2;
-            double off = 130.0;
-            double base = 142.38;
+            double off = 138.0;
+            double base = 142.13;
+            double sypNowBuy = 141.75;
+            double sypNowSell = 142.50;
+            double prevBase = 142.39;
+            double dayChangePct = -0.18;
+            bool sypNowSynced = false;
+            String rateSource = 'SYPNow';
+            String sypNowKey = kBuildSypNowKey;
+            List<double> history = [142.40, 142.40, 142.40, 141.78, 142.02, 142.00, 142.08, 142.18, 142.20, 142.20, 142.13];
             double xau = 2650.0;
             double xag = 31.2;
             double btc = 96420.0;
@@ -665,13 +1239,24 @@ jobs:
             double get spread => (kCities[ci]['sp'] as num).toDouble();
             String get city => kCities[ci]['n'] as String;
             double get mkt => double.parse((base + spread).toStringAsFixed(2));
+            double get buyRate => sypNowSynced ? double.parse((sypNowBuy + spread).toStringAsFixed(2)) : double.parse((mkt - 0.38).toStringAsFixed(2));
+            double get sellRate => sypNowSynced ? double.parse((sypNowSell + spread).toStringAsFixed(2)) : double.parse((mkt + 0.37).toStringAsFixed(2));
 
             String get lastUpdateStr {
               if (lastUpdated == null) return 'الآن';
               final d = DateTime.now().difference(lastUpdated!);
+              if (d.inSeconds < 10) return 'الآن';
               if (d.inSeconds < 60) return 'منذ ${d.inSeconds} ثانية';
-              if (d.inMinutes < 60) return 'منذ ${d.inMinutes} دقيقة';
-              return 'منذ ${d.inHours} ساعة';
+              final m = d.inMinutes;
+              if (m == 1) return 'منذ دقيقة';
+              if (m == 2) return 'منذ دقيقتين';
+              if (m >= 3 && m <= 10) return 'منذ $m دقائق';
+              if (m < 60) return 'منذ $m دقيقة';
+              final h = d.inHours;
+              if (h == 1) return 'منذ ساعة';
+              if (h == 2) return 'منذ ساعتين';
+              if (h >= 3 && h <= 10) return 'منذ $h ساعات';
+              return 'منذ $h ساعة';
             }
 
             Future<void> init() async {
@@ -688,30 +1273,44 @@ jobs:
                 final js = await native.invokeMethod('getSaved') as String?;
                 if (js != null && js.isNotEmpty && js != '{}') {
                   final m = jsonDecode(js) as Map<String, dynamic>;
-                  base = (m['base'] ?? 142.38).toDouble();
-                  off = (m['off'] ?? 130.0).toDouble();
-                  manual = m['manual'] ?? false;
-                  ci = m['ci'] ?? 0;
-                  lat = (m['lat'] ?? 33.5138).toDouble();
-                  lon = (m['lon'] ?? 36.2765).toDouble();
-                  alertRate = (m['alertRate'] ?? 145.0).toDouble();
-                  alertOn = m['alertOn'] ?? false;
-                  overlay = m['overlay'] ?? false;
-                  adhanOn = m['adhanOn'] ?? true;
-                  aF = m['aF'] ?? true;
-                  aD = m['aD'] ?? true;
-                  aA = m['aA'] ?? true;
-                  aM = m['aM'] ?? true;
-                  aI = m['aI'] ?? true;
-                  adhanMode = m['adhanMode'] ?? 2;
-                  cm = m['cm'] ?? 0;
-                  pre = m['pre'] ?? 0;
-                  themeIdx = m['themeIdx'] ?? 0;
-                  lang = m['lang'] ?? 'ar';
+                  base = ((m['base'] ?? 142.13) as num).toDouble();
+                  off = ((m['off'] ?? 138.0) as num).toDouble();
+                  sypNowBuy = ((m['sypNowBuy'] ?? 141.75) as num).toDouble();
+                  sypNowSell = ((m['sypNowSell'] ?? 142.50) as num).toDouble();
+                  prevBase = ((m['prevBase'] ?? 142.39) as num).toDouble();
+                  dayChangePct = ((m['dayChangePct'] ?? -0.18) as num).toDouble();
+                  sypNowSynced = m['sypNowSynced'] == true;
+                  rateSource = (m['rateSource'] as String?) ?? 'SYPNow';
+                  final savedKey = (m['sypNowKey'] as String?)?.trim() ?? '';
+                  if (savedKey.isNotEmpty) {
+                    sypNowKey = savedKey;
+                  }
+                  if (m['history'] is List) {
+                    final parsed = (m['history'] as List).map((e) => (e as num).toDouble()).toList();
+                    if (parsed.length >= 2) history = parsed;
+                  }
+                  manual = m['manual'] == true;
+                  ci = ((m['ci'] ?? 0) as num).toInt().clamp(0, kCities.length - 1).toInt();
+                  lat = ((m['lat'] ?? 33.5138) as num).toDouble();
+                  lon = ((m['lon'] ?? 36.2765) as num).toDouble();
+                  alertRate = ((m['alertRate'] ?? 145.0) as num).toDouble();
+                  alertOn = m['alertOn'] == true;
+                  overlay = m['overlay'] == true;
+                  adhanOn = m['adhanOn'] != false;
+                  aF = m['aF'] != false;
+                  aD = m['aD'] != false;
+                  aA = m['aA'] != false;
+                  aM = m['aM'] != false;
+                  aI = m['aI'] != false;
+                  adhanMode = ((m['adhanMode'] ?? 2) as num).toInt();
+                  cm = ((m['cm'] ?? 0) as num).toInt();
+                  pre = ((m['pre'] ?? 0) as num).toInt();
+                  themeIdx = ((m['themeIdx'] ?? 0) as num).toInt();
+                  lang = (m['lang'] as String?) ?? 'ar';
                   final mv = m['myVote'];
-                  myVote = (mv != null && mv > 0) ? mv : null;
+                  myVote = (mv != null && (mv as num).toInt() > 0) ? mv.toInt() : null;
                   if (m['votes'] != null) {
-                    votes = (m['votes'] as Map<String, dynamic>).map((k, v) => MapEntry(int.parse(k), v as int));
+                    votes = (m['votes'] as Map<String, dynamic>).map((k, v) => MapEntry(int.parse(k), (v as num).toInt()));
                   }
                   if (m['alerts'] != null) {
                     alerts = List<Map<String, dynamic>>.from((m['alerts'] as List).map((e) => Map<String, dynamic>.from(e as Map)));
@@ -722,7 +1321,6 @@ jobs:
                   if (m['rates'] != null) {
                     rates = (m['rates'] as Map<String, dynamic>).map((k, v) => MapEntry(k, (v as num).toDouble()));
                   }
-                  notifyListeners();
                 }
               } catch (_) {}
 
@@ -731,13 +1329,18 @@ jobs:
                 if (conn == true) online = true;
               } catch (_) {}
 
+              await pushWidget();
               await refresh();
               if (overlay) {
-                pushOverlay();
+                await pushOverlay();
               }
               _autoTimer?.cancel();
               _autoTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-                if (!online || lastUpdated == null || DateTime.now().difference(lastUpdated!).inSeconds >= 60) {
+                if (online) {
+                  if (lastUpdated == null || DateTime.now().difference(lastUpdated!).inSeconds >= 60) {
+                    refresh();
+                  }
+                } else {
                   refresh();
                 }
               });
@@ -747,6 +1350,14 @@ jobs:
               final m = {
                 'base': base,
                 'off': off,
+                'sypNowBuy': sypNowBuy,
+                'sypNowSell': sypNowSell,
+                'prevBase': prevBase,
+                'dayChangePct': dayChangePct,
+                'sypNowSynced': sypNowSynced,
+                'rateSource': rateSource,
+                'sypNowKey': sypNowKey,
+                'history': history,
                 'manual': manual,
                 'ci': ci,
                 'lat': lat,
@@ -808,23 +1419,30 @@ jobs:
               });
             }
 
+            void _scheduleRetry() {
+              _retryTimer?.cancel();
+              if (_retryCount >= 3) return;
+              _retryCount++;
+              _retryTimer = Timer(const Duration(seconds: 3), () {
+                _doRefresh(true);
+              });
+            }
+
             Future<void> onAppResumed() async {
               try {
                 final conn = await native.invokeMethod('isConnected') as bool?;
                 if (conn == true) {
-                  await onNetworkChanged(true);
+                  if (!online || lastUpdated == null || DateTime.now().difference(lastUpdated!).inSeconds >= 30) {
+                    await _doRefresh(true);
+                  }
                 }
               } catch (_) {}
             }
 
             Future<void> onNetworkChanged(bool conn) async {
               if (conn) {
-                _retryTimer?.cancel();
                 _retryCount = 0;
-                final needsRefresh = !online || lastUpdated == null || DateTime.now().difference(lastUpdated!).inSeconds >= 30;
-                if (needsRefresh) {
-                  await _doRefresh(!online);
-                }
+                await _doRefresh(true);
               } else {
                 _retryTimer?.cancel();
                 if (online) {
@@ -832,6 +1450,74 @@ jobs:
                   notifyListeners();
                 }
               }
+            }
+
+            double _normSyp(double v) => v > 1000.0 ? v / 100.0 : v;
+
+            Future<bool> _fetchSypNow() async {
+              final key = sypNowKey.trim();
+              if (key.isEmpty) return false;
+              final headers = {'X-API-Key': key};
+              bool ok = false;
+              try {
+                final rawMkt = await getUrl('https://sypnow.com/api/v1/rates/latest?pair=USD_SYP&type=market', headers: headers);
+                final jsonMkt = jsonDecode(rawMkt) as Map<String, dynamic>;
+                final dynamic dataNode = jsonMkt['data'];
+                Map<String, dynamic>? row;
+                if (dataNode is List && dataNode.isNotEmpty && dataNode.first is Map) {
+                  row = Map<String, dynamic>.from(dataNode.first as Map);
+                } else if (dataNode is Map) {
+                  row = Map<String, dynamic>.from(dataNode);
+                }
+                if (row != null) {
+                  final bRaw = row['buy'];
+                  final sRaw = row['sell'];
+                  final mRaw = row['mid'] ?? row['rate'];
+                  final double? bVal = bRaw is num ? _normSyp(bRaw.toDouble()) : double.tryParse('$bRaw') != null ? _normSyp(double.parse('$bRaw')) : null;
+                  final double? sVal = sRaw is num ? _normSyp(sRaw.toDouble()) : double.tryParse('$sRaw') != null ? _normSyp(double.parse('$sRaw')) : null;
+                  final double? mVal = mRaw is num ? _normSyp(mRaw.toDouble()) : (bVal != null && sVal != null ? (bVal + sVal) / 2.0 : null);
+                  if (bVal != null && sVal != null) {
+                    sypNowBuy = double.parse(bVal.toStringAsFixed(2));
+                    sypNowSell = double.parse(sVal.toStringAsFixed(2));
+                  }
+                  if (mVal != null && mVal > 1.0 && !manual) {
+                    final oldBase = base;
+                    final newBase = double.parse(mVal.toStringAsFixed(2));
+                    if ((newBase - oldBase).abs() > 0.001) {
+                      prevBase = oldBase;
+                      if (prevBase > 0) {
+                        dayChangePct = double.parse((((newBase - prevBase) / prevBase) * 100.0).toStringAsFixed(2));
+                      }
+                    }
+                    base = newBase;
+                    history.add(newBase);
+                    if (history.length > 20) history.removeAt(0);
+                  }
+                  sypNowSynced = true;
+                  rateSource = 'SYPNow مباشر';
+                  ok = true;
+                }
+              } catch (_) {}
+
+              try {
+                final rawOff = await getUrl('https://sypnow.com/api/v1/rates/latest?pair=USD_SYP&type=official', headers: headers);
+                final jsonOff = jsonDecode(rawOff) as Map<String, dynamic>;
+                final dynamic dataNode = jsonOff['data'];
+                Map<String, dynamic>? row;
+                if (dataNode is List && dataNode.isNotEmpty && dataNode.first is Map) {
+                  row = Map<String, dynamic>.from(dataNode.first as Map);
+                } else if (dataNode is Map) {
+                  row = Map<String, dynamic>.from(dataNode);
+                }
+                if (row != null) {
+                  final mRaw = row['mid'] ?? row['rate'] ?? row['sell'] ?? row['buy'];
+                  final double? oVal = mRaw is num ? _normSyp(mRaw.toDouble()) : double.tryParse('$mRaw') != null ? _normSyp(double.parse('$mRaw')) : null;
+                  if (oVal != null && oVal > 1.0) {
+                    off = double.parse(oVal.toStringAsFixed(2));
+                  }
+                }
+              } catch (_) {}
+              return ok;
             }
 
             Future<void> refresh() => _doRefresh(false);
@@ -845,7 +1531,8 @@ jobs:
               }
 
               final wasOnline = online;
-              bool currOk = false;
+              bool sypOk = await _fetchSypNow();
+              bool currOk = sypOk;
 
               try {
                 final rawRes = await getUrl('https://open.er-api.com/v6/latest/USD');
@@ -875,10 +1562,19 @@ jobs:
                 online = true;
                 _retryCount = 0;
                 _retryTimer?.cancel();
-                final raw = rates['SYP'] ?? 13000.0;
-                off = raw > 1000 ? raw / 100.0 : raw;
-                if (!manual) {
-                  base = double.parse((off * 1.0952).toStringAsFixed(2));
+                if (!sypOk) {
+                  sypNowSynced = false;
+                  rateSource = sypNowKey.trim().isEmpty ? 'SYPNow (مرجعي)' : 'احتياطي تلقائي';
+                  final raw = rates['SYP'];
+                  if (raw != null && raw > 0) {
+                    final normOff = _normSyp(raw);
+                    if (normOff > 132.0) {
+                      off = double.parse(normOff.toStringAsFixed(2));
+                      if (!manual) {
+                        base = double.parse((off * 1.0299275).toStringAsFixed(2));
+                      }
+                    }
+                  }
                 }
                 rates['USD'] = 1.0;
                 lastUpdated = DateTime.now();
@@ -887,34 +1583,30 @@ jobs:
                 }
               } else {
                 online = false;
-                if (fromReconnect && _retryCount < 3) {
-                  _retryCount++;
-                  _retryTimer?.cancel();
-                  _retryTimer = Timer(const Duration(seconds: 3), () => _doRefresh(true));
+                if (fromReconnect) {
+                  _scheduleRetry();
                 }
               }
 
-              if (currOk) {
-                try {
-                  final r1 = await getUrl('https://api.gold-api.com/price/XAU');
-                  xau = ((jsonDecode(r1) as Map)['price'] as num).toDouble();
-                } catch (_) {}
+              try {
+                final r1 = await getUrl('https://api.gold-api.com/price/XAU');
+                xau = ((jsonDecode(r1) as Map)['price'] as num).toDouble();
+              } catch (_) {}
 
-                try {
-                  final r2 = await getUrl('https://api.gold-api.com/price/XAG');
-                  xag = ((jsonDecode(r2) as Map)['price'] as num).toDouble();
-                } catch (_) {}
+              try {
+                final r2 = await getUrl('https://api.gold-api.com/price/XAG');
+                xag = ((jsonDecode(r2) as Map)['price'] as num).toDouble();
+              } catch (_) {}
 
-                try {
-                  final r3 = await getUrl('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether,binancecoin,solana&vs_currencies=usd');
-                  final cg = jsonDecode(r3) as Map<String, dynamic>;
-                  btc = (cg['bitcoin']['usd'] as num).toDouble();
-                  eth = (cg['ethereum']['usd'] as num).toDouble();
-                  usdt = (cg['tether']['usd'] as num).toDouble();
-                  bnb = (cg['binancecoin']['usd'] as num).toDouble();
-                  sol = (cg['solana']['usd'] as num).toDouble();
-                } catch (_) {}
-              }
+              try {
+                final r3 = await getUrl('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether,binancecoin,solana&vs_currencies=usd');
+                final cg = jsonDecode(r3) as Map<String, dynamic>;
+                btc = (cg['bitcoin']['usd'] as num).toDouble();
+                eth = (cg['ethereum']['usd'] as num).toDouble();
+                usdt = (cg['tether']['usd'] as num).toDouble();
+                bnb = (cg['binancecoin']['usd'] as num).toDouble();
+                sol = (cg['solana']['usd'] as num).toDouble();
+              } catch (_) {}
 
               for (int i = 0; i < alerts.length; i++) {
                 final al = alerts[i];
@@ -967,8 +1659,8 @@ jobs:
                   double best = 1e9;
                   int bi = 0;
                   for (int i = 0; i < kCities.length; i++) {
-                    final dLa = lat - (kCities[i]['la'] as num);
-                    final dLo = lon - (kCities[i]['lo'] as num);
+                    final dLa = lat - (kCities[i]['la'] as num).toDouble();
+                    final dLo = lon - (kCities[i]['lo'] as num).toDouble();
                     final d = math.sqrt(dLa * dLa + dLo * dLo);
                     if (d < best) {
                       best = d;
@@ -1032,7 +1724,7 @@ jobs:
 
             double assetValue(Map<String, dynamic> a) {
               final type = a['type'] as String? ?? 'USD';
-              final amt = (a['amount'] as num?)?.toDouble() ?? 0;
+              final amt = (a['amount'] as num?)?.toDouble() ?? 0.0;
               if (type == 'GOLD21') return amt * gold(21);
               if (type == 'GOLD24') return amt * gold(24);
               if (type == 'GOLD18') return amt * gold(18);
@@ -1042,7 +1734,7 @@ jobs:
             }
 
             double get walletTotal {
-              double sum = 0;
+              double sum = 0.0;
               for (final a in assets) {
                 sum += assetValue(a);
               }
@@ -1061,7 +1753,7 @@ jobs:
             }
 
             Future<bool> pushOverlay() async {
-              final txt = 'ليرتي · $city\nدولار: ${mkt.toStringAsFixed(2)} ل.س\nذهب21: ${gold(21).toStringAsFixed(0)} ل.س';
+              final txt = 'ليرتي · $city\nدولار: ${mkt.toStringAsFixed(2)} ل.س\nذهب21: ${fmtNum(gold(21))} ل.س';
               try {
                 await native.invokeMethod(overlay ? 'showOverlay' : 'updateOverlay', {'text': txt});
                 return true;
@@ -1072,10 +1764,34 @@ jobs:
 
             Future<void> pushWidget() async {
               try {
+                final double diffPct = off > 0 ? ((mkt - off) / off) * 100.0 : 0.0;
+                final Map<String, double> ph = pHours;
+                final DateTime nt = nextTime;
                 await native.invokeMethod('updateWidget', {
                   'usd': mkt.toStringAsFixed(2),
-                  'gold': gold(21).toStringAsFixed(0),
+                  'oldSyp': fmtNum(mkt * 100.0),
+                  'buy': fmtTrim(buyRate),
+                  'sell': fmtTrim(sellRate),
+                  'off': fmtTrim(off),
+                  'spread': '${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%',
+                  'gold': fmtNum(gold(21)),
+                  'gold24': fmtNum(gold(24)),
+                  'gold18': fmtNum(gold(18)),
+                  'goldUsd': (gold(21) / mkt).toStringAsFixed(2),
+                  'silver': silver.toStringAsFixed(1),
+                  'eur': rateOf('EUR').toStringAsFixed(2),
+                  'tryRate': rateOf('TRY').toStringAsFixed(2),
+                  'sar': rateOf('SAR').toStringAsFixed(2),
+                  'aed': rateOf('AED').toStringAsFixed(2),
                   'city': city,
+                  'updated': lastUpdateStr,
+                  'fajr': fmtH(ph['fajr']!),
+                  'dhuhr': fmtH(ph['dhuhr']!),
+                  'asr': fmtH(ph['asr']!),
+                  'maghrib': fmtH(ph['maghrib']!),
+                  'isha': fmtH(ph['isha']!),
+                  'nextName': nextName,
+                  'nextTime': '${nt.hour}:${nt.minute.toString().padLeft(2, '0')}',
                 });
               } catch (_) {}
             }
@@ -1203,31 +1919,198 @@ jobs:
             }
           }
 
-          class DropletPainter extends CustomPainter {
-            final double scale;
-            DropletPainter(this.scale);
+          class _LiquidNavBar extends StatelessWidget {
+            final PageController controller;
+            final int currentIndex;
+            final List<(IconData, IconData, String)> items;
+            final ValueChanged<int> onTap;
+
+            const _LiquidNavBar({
+              required this.controller,
+              required this.currentIndex,
+              required this.items,
+              required this.onTap,
+            });
+
             @override
-            void paint(Canvas canvas, Size size) {
-              final center = Offset(size.width / 2, size.height / 2);
-              final r = 24.0 * scale;
-              for (int i = 2; i >= 1; i--) {
-                final rr = r * (1 + i * 0.28);
-                canvas.drawCircle(center, rr, Paint()..color = cCy.withOpacity(0.07 / i)..style = PaintingStyle.fill);
-                canvas.drawCircle(center, rr, Paint()..color = cCy.withOpacity(0.35 / i)..style = PaintingStyle.stroke..strokeWidth = 1.2);
-              }
-              final rect = Rect.fromCircle(center: center, radius: r);
-              final paint = Paint()
-                ..shader = RadialGradient(
-                  center: const Alignment(-0.35, -0.35),
-                  colors: [Colors.white.withOpacity(0.95), const Color(0x8800E5FF), const Color(0xCC0066AA), const Color(0x2200E5FF)],
-                  stops: const [0.0, 0.35, 0.8, 1.0],
-                ).createShader(rect);
-              canvas.drawCircle(center, r, paint);
-              canvas.drawCircle(Offset(center.dx - r * 0.35, center.dy - r * 0.35), r * 0.22, Paint()..color = Colors.white.withOpacity(0.75));
-              canvas.drawCircle(center, r, Paint()..color = Colors.white.withOpacity(0.5)..style = PaintingStyle.stroke..strokeWidth = 1.4);
+            Widget build(BuildContext context) {
+              const double barH = 64.0;
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(32),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: Container(
+                      height: barH,
+                      decoration: BoxDecoration(
+                        color: st.themeIdx == 1 ? Colors.white.withOpacity(0.78) : const Color(0xCC0A142D),
+                        borderRadius: BorderRadius.circular(32),
+                        border: Border.all(
+                          color: st.themeIdx == 1 ? Colors.black12 : Colors.white.withOpacity(0.22),
+                          width: 1.1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(color: Colors.black.withOpacity(0.32), blurRadius: 20, offset: const Offset(0, 8)),
+                        ],
+                      ),
+                      child: LayoutBuilder(
+                        builder: (ctx, constraints) {
+                          final double totalW = constraints.maxWidth;
+                          final int count = items.length;
+                          final double slotW = totalW / count;
+                          return AnimatedBuilder(
+                            animation: controller,
+                            builder: (_, __) {
+                              final double page = (controller.hasClients && controller.position.haveDimensions)
+                                  ? (controller.page ?? currentIndex.toDouble())
+                                  : currentIndex.toDouble();
+                              final double clampedPage = page.clamp(0.0, (count - 1).toDouble()).toDouble();
+                              final double frac = (clampedPage - clampedPage.floorToDouble()).clamp(0.0, 1.0).toDouble();
+                              final double stretch = math.sin(frac * math.pi);
+                              final double centerX = totalW - (clampedPage + 0.5) * slotW;
+                              final double dropW = slotW * (0.94 + 0.34 * stretch);
+                              final double dropH = (barH - 10.0) - (4.0 * stretch);
+                              final double maxLeft = math.max(0.0, totalW - dropW);
+                              final double leftPos = (centerX - dropW / 2.0).clamp(0.0, maxLeft).toDouble();
+                              final double topPos = (barH - dropH) / 2.0;
+
+                              final double trailX = centerX + (frac > 0.5 ? -slotW * 0.22 * stretch : slotW * 0.22 * stretch);
+                              final double trailW = slotW * 0.42;
+                              final double trailMaxLeft = math.max(0.0, totalW - trailW);
+                              final double trailLeft = (trailX - trailW / 2.0).clamp(0.0, trailMaxLeft).toDouble();
+
+                              return Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Stack(
+                                  children: [
+                                    if (stretch > 0.08)
+                                      Positioned(
+                                        left: trailLeft,
+                                        top: (barH - 16.0) / 2.0,
+                                        child: IgnorePointer(
+                                          child: Container(
+                                            width: trailW,
+                                            height: 16.0,
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(12),
+                                              gradient: RadialGradient(
+                                                colors: [
+                                                  cCy.withOpacity(0.28 * stretch),
+                                                  cCy.withOpacity(0.0),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    Positioned(
+                                      left: leftPos,
+                                      top: topPos,
+                                      child: IgnorePointer(
+                                        child: Container(
+                                          width: dropW,
+                                          height: dropH,
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(dropH / 2.0),
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              colors: [
+                                                Colors.white.withOpacity(0.30 + 0.08 * stretch),
+                                                cCy.withOpacity(0.22),
+                                                const Color(0xFF0077B6).withOpacity(0.28),
+                                              ],
+                                            ),
+                                            border: Border.all(
+                                              color: Colors.white.withOpacity(0.45),
+                                              width: 1.1,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: cCy.withOpacity(0.28 + 0.16 * stretch),
+                                                blurRadius: 14.0 + 6.0 * stretch,
+                                                spreadRadius: 0.5,
+                                              ),
+                                            ],
+                                          ),
+                                          child: Align(
+                                            alignment: Alignment.topCenter,
+                                            child: Container(
+                                              margin: const EdgeInsets.only(top: 4),
+                                              width: dropW * 0.62,
+                                              height: 4.5,
+                                              decoration: BoxDecoration(
+                                                borderRadius: BorderRadius.circular(4),
+                                                gradient: LinearGradient(
+                                                  colors: [
+                                                    Colors.white.withOpacity(0.0),
+                                                    Colors.white.withOpacity(0.55),
+                                                    Colors.white.withOpacity(0.0),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Directionality(
+                                      textDirection: TextDirection.rtl,
+                                      child: Row(
+                                        children: List.generate(count, (i) {
+                                          final it = items[i];
+                                          final double proximity = (1.0 - (i - clampedPage).abs()).clamp(0.0, 1.0).toDouble();
+                                          final bool sel = proximity > 0.5;
+                                          final double iconScale = 0.96 + 0.14 * proximity;
+                                          final Color tint = Color.lerp(cGr, cCy, proximity) ?? cGr;
+                                          return Expanded(
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: () => onTap(i),
+                                              child: SizedBox(
+                                                height: barH,
+                                                child: Column(
+                                                  mainAxisAlignment: MainAxisAlignment.center,
+                                                  children: [
+                                                    Transform.translate(
+                                                      offset: Offset(0.0, -2.0 * proximity),
+                                                      child: Transform.scale(
+                                                        scale: iconScale,
+                                                        child: Icon(sel ? it.$2 : it.$1, color: tint, size: 22),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      it.$3,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight: sel ? FontWeight.bold : FontWeight.normal,
+                                                        color: tint,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              );
             }
-            @override
-            bool shouldRepaint(covariant DropletPainter old) => old.scale != scale;
           }
 
           class LiratiApp extends StatelessWidget {
@@ -1255,10 +2138,6 @@ jobs:
             int ix = 0;
             late PageController _pc;
             Timer? _tm;
-            Offset? _pDown;
-            Offset _pCur = Offset.zero;
-            double _dropScale = 0;
-            bool _horiz = false;
 
             @override
             void initState() {
@@ -1294,32 +2173,6 @@ jobs:
               setState(() => ix = i);
             }
 
-            void _releaseDrop() {
-              _pDown = null;
-              if (_horiz) {
-                setState(() {
-                  _horiz = false;
-                  _dropScale = 0;
-                });
-              }
-            }
-
-            void _tapPulse(Offset pos) {
-              setState(() {
-                _pCur = pos;
-                _horiz = true;
-                _dropScale = 1.1;
-              });
-              Future.delayed(const Duration(milliseconds: 240), () {
-                if (mounted) {
-                  setState(() {
-                    _horiz = false;
-                    _dropScale = 0;
-                  });
-                }
-              });
-            }
-
             @override
             Widget build(BuildContext context) {
               return AnimatedBuilder(
@@ -1332,166 +2185,73 @@ jobs:
                     const WalletTab(),
                     const MoreTab(),
                   ];
-                  final navItems = [
+                  final navItems = <(IconData, IconData, String)>[
                     (Icons.payments_outlined, Icons.payments, T('prices')),
                     (Icons.trending_up, Icons.trending_up, T('markets')),
                     (Icons.swap_horiz, Icons.swap_horiz, T('convert')),
                     (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, T('wallet')),
                     (Icons.grid_view_outlined, Icons.grid_view, T('more')),
                   ];
-                  final size = MediaQuery.of(context).size;
 
                   return Bg(
                     Scaffold(
                       backgroundColor: Colors.transparent,
                       extendBody: true,
                       body: SafeArea(
-                        child: Stack(
-                          children: [
-                            Listener(
-                              onPointerDown: (e) {
-                                _pDown = e.position;
-                                _pCur = e.position;
-                                _horiz = false;
-                              },
-                              onPointerMove: (e) {
-                                if (_pDown == null) return;
-                                final d = e.position - _pDown!;
-                                if (!_horiz && d.dx.abs() > d.dy.abs() && d.dx.abs() > 6) {
-                                  _horiz = true;
-                                }
-                                if (_horiz) {
-                                  setState(() {
-                                    _pCur = e.position;
-                                    _dropScale = (1.0 + d.dx.abs() / 260).clamp(0.7, 1.9);
-                                  });
-                                }
-                              },
-                              onPointerUp: (_) => _releaseDrop(),
-                              onPointerCancel: (_) => _releaseDrop(),
-                              child: PageView.builder(
-                                controller: _pc,
-                                physics: const BouncingScrollPhysics(),
-                                itemCount: 5,
-                                onPageChanged: (i) => setState(() => ix = i),
-                                itemBuilder: (ctx, i) {
-                                  return AnimatedBuilder(
-                                    animation: _pc,
-                                    builder: (_, child) {
-                                      double page = _pc.hasClients && _pc.position.haveDimensions
-                                          ? (_pc.page ?? i.toDouble())
-                                          : i.toDouble();
-                                      double diff = i - page;
-                                      double abs = diff.abs().clamp(0.0, 1.0);
-                                      double scale = 1.0 - abs * 0.16;
-                                      double radius = abs * 30;
-                                      double opacity = (1.0 - abs * 0.35).clamp(0.6, 1.0);
-                                      return Transform(
-                                        alignment: Alignment.center,
-                                        transform: Matrix4.identity()
-                                          ..setEntry(3, 2, 0.0012)
-                                          ..translate(0.0, abs * 18.0, 0.0)
-                                          ..scale(scale, scale, 1.0)
-                                          ..rotateZ(diff * 0.015),
-                                        child: Opacity(
-                                          opacity: opacity,
-                                          child: ClipRRect(
-                                            borderRadius: BorderRadius.circular(radius),
-                                            child: Container(
-                                              decoration: BoxDecoration(
-                                                borderRadius: BorderRadius.circular(radius),
-                                                border: abs > 0.01
-                                                    ? Border.all(color: cCy.withOpacity(0.25 * abs), width: 1.2)
-                                                    : null,
-                                                boxShadow: abs > 0.01
-                                                    ? [BoxShadow(color: cCy.withOpacity(0.12 * abs), blurRadius: 24, spreadRadius: 2)]
-                                                    : null,
-                                              ),
-                                              child: child,
-                                            ),
-                                          ),
+                        child: PageView.builder(
+                          controller: _pc,
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: 5,
+                          onPageChanged: (i) => setState(() => ix = i),
+                          itemBuilder: (ctx, i) {
+                            return AnimatedBuilder(
+                              animation: _pc,
+                              builder: (_, child) {
+                                final double page = (_pc.hasClients && _pc.position.haveDimensions)
+                                    ? (_pc.page ?? i.toDouble())
+                                    : i.toDouble();
+                                final double diff = i - page;
+                                final double abs = diff.abs().clamp(0.0, 1.0).toDouble();
+                                final double scale = 1.0 - abs * 0.14;
+                                final double radius = abs * 28.0;
+                                final double opacity = (1.0 - abs * 0.35).clamp(0.6, 1.0).toDouble();
+                                return Transform(
+                                  alignment: Alignment.center,
+                                  transform: Matrix4.identity()
+                                    ..setEntry(3, 2, 0.0012)
+                                    ..translate(0.0, abs * 16.0, 0.0)
+                                    ..scale(scale, scale, 1.0)
+                                    ..rotateZ(diff * 0.014),
+                                  child: Opacity(
+                                    opacity: opacity,
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(radius),
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(radius),
+                                          border: abs > 0.01
+                                              ? Border.all(color: cCy.withOpacity(0.25 * abs), width: 1.2)
+                                              : null,
+                                          boxShadow: abs > 0.01
+                                              ? [BoxShadow(color: cCy.withOpacity(0.12 * abs), blurRadius: 24, spreadRadius: 2)]
+                                              : null,
                                         ),
-                                      );
-                                    },
-                                    child: pages[i],
-                                  );
-                                },
-                              ),
-                            ),
-                            if (_horiz)
-                              Positioned(
-                                left: _pCur.dx - 48,
-                                top: _pCur.dy - 48,
-                                child: IgnorePointer(
-                                  child: CustomPaint(
-                                    size: const Size(96, 96),
-                                    painter: DropletPainter(_dropScale),
+                                        child: child,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
-                          ],
+                                );
+                              },
+                              child: pages[i],
+                            );
+                          },
                         ),
                       ),
-                      bottomNavigationBar: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                        child: Glass(
-                          r: 28,
-                          p: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                          c: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
-                            children: List.generate(5, (i) {
-                              final sel = ix == i;
-                              final it = navItems[i];
-                              return Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    if (ix != i) {
-                                      _tapPulse(Offset(size.width * (1 - (i + 0.5) / 5), size.height - 44));
-                                      goPage(i);
-                                    }
-                                  },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 280),
-                                    curve: Curves.easeOutBack,
-                                    padding: const EdgeInsets.symmetric(vertical: 6),
-                                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                                    decoration: BoxDecoration(
-                                      color: sel ? cCy.withOpacity(0.16) : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                        color: sel ? cCy.withOpacity(0.45) : Colors.transparent,
-                                        width: 1,
-                                      ),
-                                      boxShadow: sel ? [BoxShadow(color: cCy.withOpacity(0.22), blurRadius: 12)] : null,
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        AnimatedScale(
-                                          scale: sel ? 1.15 : 1.0,
-                                          duration: const Duration(milliseconds: 260),
-                                          curve: Curves.easeOutBack,
-                                          child: Icon(sel ? it.$2 : it.$1, color: sel ? cCy : cGr, size: 22),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        AnimatedDefaultTextStyle(
-                                          duration: const Duration(milliseconds: 200),
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: sel ? FontWeight.bold : FontWeight.normal,
-                                            color: sel ? cCy : cGr,
-                                          ),
-                                          child: Text(it.$3),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }),
-                          ),
-                        ),
+                      bottomNavigationBar: _LiquidNavBar(
+                        controller: _pc,
+                        currentIndex: ix,
+                        items: navItems,
+                        onTap: goPage,
                       ),
                     ),
                   );
@@ -1501,41 +2261,69 @@ jobs:
           }
 
           class SparkPainter extends CustomPainter {
-            final double val;
-            SparkPainter(this.val);
+            final List<double> values;
+            SparkPainter(this.values);
+
             @override
             void paint(Canvas canvas, Size size) {
-              final p = Paint()
-                ..color = cCy
-                ..strokeWidth = 2.4
-                ..style = PaintingStyle.stroke
-                ..strokeCap = StrokeCap.round;
-              final fill = Paint()
-                ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cCy.withOpacity(0.35), cCy.withOpacity(0.0)]).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-              final pts = [
-                Offset(0, size.height * 0.35),
-                Offset(size.width * 0.2, size.height * 0.55),
-                Offset(size.width * 0.38, size.height * 0.3),
-                Offset(size.width * 0.58, size.height * 0.65),
-                Offset(size.width * 0.78, size.height * 0.45),
-                Offset(size.width, size.height * 0.52),
-              ];
-              final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+              if (values.length < 2) return;
+              double minV = values.first;
+              double maxV = values.first;
+              for (final v in values) {
+                if (v < minV) minV = v;
+                if (v > maxV) maxV = v;
+              }
+              final double span = (maxV - minV) < 0.05 ? 0.5 : (maxV - minV);
+              const double padY = 6.0;
+              final double usableH = math.max(1.0, size.height - padY * 2.0);
+              final List<Offset> pts = [];
+              for (int i = 0; i < values.length; i++) {
+                final double x = (i / (values.length - 1)) * size.width;
+                final double norm = (values[i] - minV) / span;
+                final double y = padY + (1.0 - norm) * usableH;
+                pts.add(Offset(x, y));
+              }
+
+              final Path path = Path()..moveTo(pts.first.dx, pts.first.dy);
               for (int i = 0; i < pts.length - 1; i++) {
-                final mid = Offset((pts[i].dx + pts[i + 1].dx) / 2, (pts[i].dy + pts[i + 1].dy) / 2);
+                final Offset mid = Offset((pts[i].dx + pts[i + 1].dx) / 2.0, (pts[i].dy + pts[i + 1].dy) / 2.0);
                 path.quadraticBezierTo(pts[i].dx, pts[i].dy, mid.dx, mid.dy);
               }
               path.lineTo(pts.last.dx, pts.last.dy);
-              final area = Path.from(path)
+
+              final Path area = Path.from(path)
                 ..lineTo(size.width, size.height)
-                ..lineTo(0, size.height)
+                ..lineTo(0.0, size.height)
                 ..close();
+
+              final Paint fill = Paint()
+                ..shader = LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [cCy.withOpacity(0.36), cCy.withOpacity(0.0)],
+                ).createShader(Rect.fromLTWH(0.0, 0.0, size.width, size.height));
+
+              final Paint stroke = Paint()
+                ..color = cCy
+                ..strokeWidth = 2.6
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round
+                ..strokeJoin = StrokeJoin.round;
+
               canvas.drawPath(area, fill);
-              canvas.drawPath(path, p);
-              canvas.drawCircle(pts.last, 4, Paint()..color = Colors.white);
+              canvas.drawPath(path, stroke);
+              canvas.drawCircle(pts.last, 7.0, Paint()..color = cCy.withOpacity(0.30));
+              canvas.drawCircle(pts.last, 3.6, Paint()..color = Colors.white);
             }
+
             @override
-            bool shouldRepaint(covariant CustomPainter oldDelegate) => oldDelegate is! SparkPainter || oldDelegate.val != val;
+            bool shouldRepaint(covariant SparkPainter oldDelegate) {
+              if (oldDelegate.values.length != values.length) return true;
+              for (int i = 0; i < values.length; i++) {
+                if (oldDelegate.values[i] != values[i]) return true;
+              }
+              return false;
+            }
           }
 
           // ==================== 1. الأسعار ====================
@@ -1549,20 +2337,30 @@ jobs:
 
             Widget _badge(String t, Color c) {
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: c.withOpacity(0.18), borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: c.withOpacity(0.18), borderRadius: BorderRadius.circular(10)),
                 child: Text(t, style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.bold)),
               );
             }
 
             Widget _box(String l, String v) {
+              final bool isLight = st.themeIdx == 1;
               return Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: st.themeIdx == 1 ? Colors.black12 : const Color(0xFF102A66), borderRadius: BorderRadius.circular(12)),
-                child: Column(children: [
-                  Text(l, style: const TextStyle(fontSize: 11, color: cGr)),
-                  Text(v, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                ]),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: isLight ? Colors.black12 : const Color(0xFF102A66),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(l, style: TextStyle(fontSize: 12, color: isLight ? Colors.black54 : cGr)),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(v, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isLight ? Colors.black87 : Colors.white)),
+                    ),
+                  ],
+                ),
               );
             }
 
@@ -1592,13 +2390,16 @@ jobs:
             @override
             Widget build(BuildContext context) {
               final s = st;
-              final diffPct = ((s.mkt - s.off) / s.off) * 100;
-              final nextT = s.nextTime;
-              final df = nextT.difference(DateTime.now());
-              final hh = df.inHours.clamp(0, 99);
-              final mm = (df.inMinutes % 60).clamp(0, 59).toString().padLeft(2, '0');
-              final ss = (df.inSeconds % 60).clamp(0, 59).toString().padLeft(2, '0');
-              final totalVotes = s.votes.values.fold<int>(0, (a, b) => a + b);
+              final bool isLight = s.themeIdx == 1;
+              final double diffPct = s.off > 0 ? ((s.mkt - s.off) / s.off) * 100.0 : 0.0;
+              final DateTime nextT = s.nextTime;
+              final Duration df = nextT.difference(DateTime.now());
+              final int hh = df.inHours.clamp(0, 99).toInt();
+              final String mm = (df.inMinutes % 60).clamp(0, 59).toInt().toString().padLeft(2, '0');
+              final String ss = (df.inSeconds % 60).clamp(0, 59).toInt().toString().padLeft(2, '0');
+              final int totalVotes = s.votes.values.fold<int>(0, (a, b) => a + b);
+              final Color dayCol = s.dayChangePct <= 0 ? cRe : cGe;
+              final String dayArrow = s.dayChangePct <= 0 ? '▼' : '▲';
               final currWidgets = <Widget>[];
               for (final m in kCurr) {
                 final code = m['c'] as String;
@@ -1645,7 +2446,7 @@ jobs:
                         c: Row(children: [
                           Icon(Icons.circle, color: s.online ? cGe : cRe, size: 9),
                           const SizedBox(width: 4),
-                          Text(s.online ? 'متصل' : 'غير متصل', style: TextStyle(fontSize: 11, color: s.online ? cGe : cRe, fontWeight: FontWeight.bold)),
+                          Text(s.online ? 'تحديث مباشر' : 'غير متصل', style: TextStyle(fontSize: 11, color: s.online ? cGe : cRe, fontWeight: FontWeight.bold)),
                         ]),
                       ),
                     ),
@@ -1658,31 +2459,121 @@ jobs:
                     bc: cCy.withOpacity(0.4),
                     p: const EdgeInsets.all(16),
                     c: Column(children: [
-                      const Text('🇸🇾 SYP  ←  USD 🇺🇸', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text('🇺🇸', style: TextStyle(fontSize: 16)),
+                            SizedBox(width: 6),
+                            Text('USD  →  SYP', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                            SizedBox(width: 6),
+                            SyriaNewFlag(width: 24, height: 16),
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: 6),
-                      Text(s.mkt.toStringAsFixed(2), style: TextStyle(fontSize: 46, fontWeight: FontWeight.w900, color: s.themeIdx == 1 ? Colors.black87 : Colors.white)),
-                      Text('= ${(s.mkt * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 13)),
-                      const SizedBox(height: 6),
-                      Text(s.online ? 'تحديث تلقائي · ${s.lastUpdateStr}' : 'وضع محلي · آخر سعر محفوظ', style: TextStyle(fontSize: 11, color: s.online ? cGe : cGo)),
+                      Text(s.mkt.toStringAsFixed(2), style: TextStyle(fontSize: 48, fontWeight: FontWeight.w900, color: isLight ? Colors.black87 : Colors.white)),
+                      Text('= ${fmtNum(s.mkt * 100.0)} ل.س قديمة', style: TextStyle(color: isLight ? Colors.black54 : cGr, fontSize: 13)),
                       const SizedBox(height: 8),
                       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        _badge('▼ 0.09% اليوم', cRe),
+                        _badge('$dayArrow ${s.dayChangePct.abs().toStringAsFixed(2)}% اليوم', dayCol),
                         const SizedBox(width: 8),
                         _badge('▼ 7 أيام', cRe),
                       ]),
-                      const SizedBox(height: 8),
-                      SizedBox(height: 46, width: double.infinity, child: CustomPaint(painter: SparkPainter(s.mkt))),
+                      const SizedBox(height: 10),
+                      SizedBox(height: 54, width: double.infinity, child: CustomPaint(painter: SparkPainter(s.history))),
                       const SizedBox(height: 10),
                       Row(children: [
-                        Expanded(child: _box('شراء', (s.mkt - 0.38).toStringAsFixed(2))),
+                        Expanded(child: _box('شراء', fmtTrim(s.buyRate))),
                         const SizedBox(width: 8),
-                        Expanded(child: _box('مبيع', (s.mkt + 0.37).toStringAsFixed(2))),
+                        Expanded(child: _box('مبيع', fmtTrim(s.sellRate))),
                       ]),
-                      const SizedBox(height: 8),
-                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text('السعر الرسمي ${s.off.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11, color: cGr)),
-                        Text('فرق السوق ${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%', style: const TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
-                      ]),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          color: isLight ? Colors.black.withOpacity(0.05) : Colors.white.withOpacity(0.05),
+                          border: Border.all(
+                            color: isLight ? Colors.black12 : Colors.white.withOpacity(0.24),
+                            width: 1.0,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'السعر الرسمي ',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    color: isLight ? Colors.black54 : Colors.white.withOpacity(0.86),
+                                  ),
+                                ),
+                                Directionality(
+                                  textDirection: TextDirection.ltr,
+                                  child: Text(
+                                    fmtTrim(s.off),
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      color: isLight ? Colors.black87 : Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'فرق السوق ',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    color: isLight ? Colors.black54 : Colors.white.withOpacity(0.86),
+                                  ),
+                                ),
+                                Directionality(
+                                  textDirection: TextDirection.ltr,
+                                  child: Text(
+                                    '${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%',
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      color: isLight ? const Color(0xFFD98A00) : cGold,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: s.online ? const Color(0xFF3FE08F) : cGo,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            'آخر تحديث: ${s.lastUpdateStr}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: isLight ? Colors.black54 : Colors.white.withOpacity(0.75),
+                            ),
+                          ),
+                        ],
+                      ),
                     ]),
                   ),
                   const SizedBox(height: 10),
@@ -1690,7 +2581,7 @@ jobs:
                     _act(Icons.swap_horiz, 'تحويل', () => _goTab(context, 2)),
                     _act(Icons.notifications_none, 'تنبيه', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AlertsScreen()))),
                     _act(Icons.diamond_outlined, 'الذهب', () => _goTab(context, 1)),
-                    _act(Icons.share_outlined, 'مشاركة', () => s.share('سعر الدولار في ليرتي: ${s.mkt.toStringAsFixed(2)} ل.س في ${s.city}')),
+                    _act(Icons.share_outlined, 'مشاركة', () => s.share('سعر الدولار في ليرتي (${s.city}): ${s.mkt.toStringAsFixed(2)} ل.س جديدة (${fmtNum(s.mkt * 100.0)} قديمة)')),
                   ]),
                   const SizedBox(height: 10),
                   Glass(
@@ -1709,7 +2600,7 @@ jobs:
                         return GestureDetector(
                           onTap: () {
                             if (s.myVote != v) {
-                              if (s.myVote != null) s.votes[s.myVote!] = ((s.votes[s.myVote!] ?? 1) - 1).clamp(0, 999);
+                              if (s.myVote != null) s.votes[s.myVote!] = ((s.votes[s.myVote!] ?? 1) - 1).clamp(0, 999).toInt();
                               s.myVote = v;
                               s.votes[v] = (s.votes[v] ?? 0) + 1;
                               s.save();
@@ -1718,8 +2609,8 @@ jobs:
                           },
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(color: sel ? cCy : (st.themeIdx == 1 ? Colors.black12 : const Color(0xFF10204A)), borderRadius: BorderRadius.circular(10), border: Border.all(color: sel ? cCy : cBrd)),
-                            child: Text('$v ($pct%)', style: TextStyle(color: sel ? Colors.black : (st.themeIdx == 1 ? Colors.black87 : Colors.white), fontWeight: FontWeight.bold, fontSize: 11)),
+                            decoration: BoxDecoration(color: sel ? cCy : (isLight ? Colors.black12 : const Color(0xFF10204A)), borderRadius: BorderRadius.circular(10), border: Border.all(color: sel ? cCy : cBrd)),
+                            child: Text('$v ($pct%)', style: TextStyle(color: sel ? Colors.black : (isLight ? Colors.black87 : Colors.white), fontWeight: FontWeight.bold, fontSize: 11)),
                           ),
                         );
                       }).toList()),
@@ -1802,7 +2693,7 @@ jobs:
                 decoration: BoxDecoration(color: h ? cCy.withOpacity(0.12) : Colors.transparent, borderRadius: BorderRadius.circular(8)),
                 child: Row(children: [
                   Expanded(child: Text(t, style: TextStyle(fontWeight: h ? FontWeight.bold : FontWeight.normal, fontSize: 13))),
-                  Text('${syp.toStringAsFixed(0)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)),
+                  Text('${fmtNum(syp)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)),
                   const SizedBox(width: 10),
                   Text('\$${(syp / st.mkt).toStringAsFixed(2)}', style: const TextStyle(color: cGr, fontSize: 12)),
                 ]),
@@ -1858,7 +2749,7 @@ jobs:
                   c: Row(children: [
                     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(n, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      Text('${(usd * mkt).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCy, fontSize: 12)),
+                      Text('${fmtNum(usd * mkt)} ل.س', style: const TextStyle(color: cCy, fontSize: 12)),
                     ])),
                     Text('\$${usd.toStringAsFixed(usd < 10 ? 2 : 0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   ]),
@@ -1897,9 +2788,9 @@ jobs:
                         Text('أرسل السعر', style: TextStyle(color: cCy, fontSize: 12)),
                       ]),
                       const SizedBox(height: 6),
-                      Align(alignment: Alignment.centerRight, child: Text('${s.gold(21).toStringAsFixed(0)}', style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w900))),
+                      Align(alignment: Alignment.centerRight, child: Text(fmtNum(s.gold(21)), style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w900))),
                       Align(alignment: Alignment.centerRight, child: Text('مبيع · ل.س للغرام · \$${(s.gold(21) / s.mkt).toStringAsFixed(2)}', style: const TextStyle(color: cGr, fontSize: 12))),
-                      Align(alignment: Alignment.centerRight, child: Text('شراء ${s.gold(21).toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14))),
+                      Align(alignment: Alignment.centerRight, child: Text('شراء ${fmtNum(s.gold(21))}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14))),
                     ]),
                   ),
                   const SizedBox(height: 12),
@@ -1935,7 +2826,7 @@ jobs:
                         const SizedBox(width: 10),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           const Text('غرام', style: TextStyle(color: cGr, fontSize: 12)),
-                          Text('${((double.tryParse(goldCtrl.text) ?? 0) * s.gold(21)).toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold)),
+                          Text('${fmtNum((double.tryParse(goldCtrl.text) ?? 0.0) * s.gold(21))} ل.س', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold)),
                         ]),
                       ]),
                     ]),
@@ -1946,7 +2837,7 @@ jobs:
                       const Text('فضة', style: TextStyle(fontWeight: FontWeight.bold, color: cGr)),
                       const SizedBox(height: 6),
                       _srow('للغرام · ل.س', s.silver.toStringAsFixed(1)),
-                      _srow('للأونصة · ل.س', (s.silver * 31.1034768).toStringAsFixed(0)),
+                      _srow('للأونصة · ل.س', fmtNum(s.silver * 31.1034768)),
                       _srow('للأونصة · USD', '\$${s.xag.toStringAsFixed(2)}'),
                     ]),
                   ),
@@ -2009,7 +2900,7 @@ jobs:
                       Align(
                         alignment: Alignment.centerRight,
                         child: Text(
-                          '${([195.0, 185.0, 150.0, 1600.0][selFuel] * (double.tryParse(fuelCtrl.text) ?? 0)).toStringAsFixed(0)}',
+                          fmtNum([195.0, 185.0, 150.0, 1600.0][selFuel] * (double.tryParse(fuelCtrl.text) ?? 0.0)),
                           style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: cGo),
                         ),
                       ),
@@ -2059,11 +2950,24 @@ jobs:
             String from = 'USD';
             String to = 'SYP';
 
+            Widget _currItem(String code) {
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (code == 'SYP') ...[
+                    const SyriaNewFlag(width: 18, height: 12),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(code, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)),
+                ],
+              );
+            }
+
             @override
             Widget build(BuildContext context) {
               final s = st;
-              final amt = double.tryParse(c.text) ?? 0;
-              final res = s.convert(amt, from, to);
+              final double amt = double.tryParse(c.text) ?? 0.0;
+              final double res = s.convert(amt, from, to);
               const codes = ['SYP', 'USD', 'EUR', 'TRY', 'SAR', 'AED', 'GBP', 'JOD', 'KWD', 'EGP'];
               final otherRows = <Widget>[];
               for (final code in ['EUR', 'TRY', 'SAR', 'AED', 'GBP']) {
@@ -2106,7 +3010,7 @@ jobs:
                       DropdownButton<String>(
                         value: from,
                         dropdownColor: cdBg,
-                        items: codes.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)))).toList(),
+                        items: codes.map((e) => DropdownMenuItem(value: e, child: _currItem(e))).toList(),
                         onChanged: (v) => setState(() => from = v!),
                       ),
                     ]),
@@ -2121,7 +3025,7 @@ jobs:
                     if (from == 'SYP')
                       Align(
                         alignment: Alignment.centerRight,
-                        child: Text('= ${(amt * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
+                        child: Text('= ${fmtNum(amt * 100.0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
                       ),
                     const SizedBox(height: 8),
                     Row(mainAxisAlignment: MainAxisAlignment.center, children: [50, 100, 500, 1000].map((v) {
@@ -2165,7 +3069,7 @@ jobs:
                       DropdownButton<String>(
                         value: to,
                         dropdownColor: cdBg,
-                        items: codes.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)))).toList(),
+                        items: codes.map((e) => DropdownMenuItem(value: e, child: _currItem(e))).toList(),
                         onChanged: (v) => setState(() => to = v!),
                       ),
                     ]),
@@ -2180,7 +3084,7 @@ jobs:
                     if (to == 'SYP')
                       Align(
                         alignment: Alignment.centerRight,
-                        child: Text('= ${(res * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
+                        child: Text('= ${fmtNum(res * 100.0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
                       ),
                     Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                       OutlinedButton(
@@ -2209,7 +3113,7 @@ jobs:
                       textDirection: TextDirection.ltr,
                       child: Text('1 $to = ${(s.usdTo(from) / s.usdTo(to)).toStringAsFixed(4)} $from', style: const TextStyle(color: cGr, fontSize: 12)),
                     ),
-                    Text('السعر: ${s.mkt.toStringAsFixed(2)} · ${s.online ? "متصل 100% (${s.lastUpdateStr})" : "محلي"} · السوق', style: TextStyle(color: s.online ? cGe : cGo, fontSize: 11)),
+                    Text('السعر: ${s.mkt.toStringAsFixed(2)} · ${s.rateSource} · ${s.online ? s.lastUpdateStr : "محلي"}', style: TextStyle(color: s.online ? cGe : cGo, fontSize: 11)),
                   ]),
                 ),
                 const SizedBox(height: 12),
@@ -2359,10 +3263,10 @@ jobs:
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text(names[a['type']] ?? '${a['type']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                            Text('${(a['amount'] as num).toStringAsFixed(2)}', style: const TextStyle(color: cGr, fontSize: 12)),
+                            Text((a['amount'] as num).toStringAsFixed(2), style: const TextStyle(color: cGr, fontSize: 12)),
                           ]),
                         ),
-                        Text('${val.toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold)),
+                        Text('${fmtNum(val)} ل.س', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold)),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, color: cRe, size: 20),
                           onPressed: () {
@@ -2395,7 +3299,7 @@ jobs:
                     c: Column(children: [
                       const Text('إجمالي قيمة المدخرات', style: TextStyle(color: cGr, fontSize: 13)),
                       const SizedBox(height: 6),
-                      Text('${tot.toStringAsFixed(0)} ل.س', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: cCy)),
+                      Text('${fmtNum(tot)} ل.س', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: cCy)),
                       Text('ما يعادل \$${(tot / s.mkt).toStringAsFixed(1)}', style: const TextStyle(color: cGr, fontSize: 13)),
                     ]),
                   ),
@@ -2505,7 +3409,7 @@ jobs:
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(color: const Color(0xFF0A2E4A), borderRadius: BorderRadius.circular(10)),
-                        child: const Text('v3.3', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
+                        child: const Text('v3.5', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
                       ),
                     ]),
                   ),
@@ -2535,14 +3439,14 @@ jobs:
                   ]),
                   _sec('عن التطبيق'),
                   _grp([
-                    _row(context, Icons.article_outlined, 'المنهجية', () => _msg(context, 'المنهجية والمصادر', 'يتم جلب أسعار العملات من open.er-api.com واحتياطياً من exchangerate-api.com و currency-api، والذهب والفضة من gold-api.com، والعملات الرقمية من coingecko.com، مع حساب مواقيت الصلاة فلكياً.')),
-                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.3\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
+                    _row(context, Icons.article_outlined, 'المنهجية', () => _msg(context, 'المنهجية والمصادر', 'يتزامن سعر الدولار مباشرة مع SYPNow API عند إضافة المفتاح، مع مصادر احتياطية من open.er-api.com وexchangerate-api.com وcurrency-api، والذهب والفضة من gold-api.com، والعملات الرقمية من coingecko.com، مع حساب مواقيت الصلاة فلكياً.')),
+                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.5\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
                     _row(context, Icons.privacy_tip_outlined, 'الخصوصية', () => _msg(context, 'الخصوصية', 'جميع بياناتك محفوظة محلياً على هاتفك فقط ولا تُرسل لأي خادم.')),
                     _row(context, Icons.description_outlined, 'الشروط', () => _msg(context, 'الشروط', 'الأسعار المعروضة لأغراض المعلومات فقط ولا تُعد نصيحة استثمارية.')),
                     _row(context, Icons.info_outline, 'إخلاء المسؤولية', () => _msg(context, 'إخلاء المسؤولية', 'المستخدم مسؤول عن التحقق من الأسعار الرسمية قبل أي تعامل مالي.')),
                   ]),
                   const SizedBox(height: 12),
-                  const Center(child: Text('الإصدار 3.3.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
+                  const Center(child: Text('الإصدار 3.5.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
                 ],
               );
             }
@@ -2774,58 +3678,179 @@ jobs:
 
           class WidgetsScreen extends StatelessWidget {
             const WidgetsScreen({super.key});
-            @override
-            Widget build(BuildContext context) {
-              const list = [
-                'نظرة عامة: سعر الدولار مع رسم بياني لأسبوع',
-                'الساعة والتاريخ مع سعر العملة',
-                'سعر عملة واحدة، ويظهر أيضاً على شاشة القفل في آيفون',
-                'لوحة العملات الرئيسية مع الذهب والبنزين',
-                'أسعار الذهب لغرام عيار 21 و24',
-                'أسعار المحروقات الرسمية',
-                'مواقيت الصلاة مع التاريخ والصلاة القادمة، وتتبع مدينة التطبيق',
-              ];
-              return Scaffold(
-                backgroundColor: bgD,
-                appBar: AppBar(
-                  backgroundColor: Colors.transparent,
-                  title: const Text('ودجات الشاشة الرئيسية'),
-                  centerTitle: true,
-                  leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
-                ),
-                body: ListView(
-                  padding: const EdgeInsets.all(16),
+
+            Widget _previewCard(String title, String size, Color bc, Widget preview) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Center(
-                      child: Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(color: cCy.withOpacity(0.12), borderRadius: BorderRadius.circular(22)),
-                        child: const Icon(Icons.widgets_outlined, color: cCy, size: 40),
+                    Row(children: [
+                      Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(color: bc.withOpacity(0.18), borderRadius: BorderRadius.circular(8)),
+                        child: Text(size, style: TextStyle(color: bc, fontSize: 11, fontWeight: FontWeight.bold)),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text('تابع السعر دون فتح التطبيق. كل ودجت يتحدث وحده ويعرض آخر سعر محفوظ عند انقطاع الإنترنت.', textAlign: TextAlign.center, style: TextStyle(color: cGr, fontSize: 12)),
-                    const SizedBox(height: 16),
-                    const Align(alignment: Alignment.centerRight, child: Text('طريقة الإضافة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
-                    const SizedBox(height: 8),
-                    Glass(c: const Text('اضغط مطولاً على مساحة فارغة في الشاشة الرئيسية، ثم اختر «الأدوات» أو «Widgets»، وابحث عن «ليرتي».', style: TextStyle(fontSize: 13))),
-                    const SizedBox(height: 16),
-                    const Align(alignment: Alignment.centerRight, child: Text('الودجات المتاحة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
-                    const SizedBox(height: 8),
-                    Glass(
-                      c: Column(children: list.map((t) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 7),
-                          child: Row(children: [
-                            const Icon(Icons.circle, color: cCy, size: 8),
-                            const SizedBox(width: 10),
-                            Expanded(child: Text(t, style: const TextStyle(fontSize: 13))),
-                          ]),
-                        );
-                      }).toList()),
-                    ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Glass(bc: bc.withOpacity(0.55), r: 18, p: const EdgeInsets.all(12), c: preview),
                   ],
                 ),
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return AnimatedBuilder(
+                animation: st,
+                builder: (_, __) {
+                  final s = st;
+                  final double diffPct = s.off > 0 ? ((s.mkt - s.off) / s.off) * 100.0 : 0.0;
+                  final String spreadTxt = '${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%';
+                  final Map<String, double> ph = s.pHours;
+                  final DateTime nt = s.nextTime;
+                  final String ntStr = '${nt.hour}:${nt.minute.toString().padLeft(2, '0')}';
+
+                  return Scaffold(
+                    backgroundColor: bgD,
+                    appBar: AppBar(
+                      backgroundColor: Colors.transparent,
+                      title: const Text('ودجات الشاشة الرئيسية'),
+                      centerTitle: true,
+                      actions: [
+                        IconButton(
+                          icon: const Icon(Icons.refresh, color: cCy),
+                          onPressed: () {
+                            s.pushWidget();
+                            messengerKey.currentState?.showSnackBar(
+                              const SnackBar(content: Text('تم تحديث جميع الويدجات الآن')),
+                            );
+                          },
+                        ),
+                      ],
+                      leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                    ),
+                    body: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        Glass(
+                          bc: cCy.withOpacity(0.35),
+                          c: const Text(
+                            'اضغط مطولاً على مساحة فارغة في الشاشة الرئيسية ← «الأدوات / Widgets» ← ابحث عن «ليرتي» واختر الويدجت والمقاس المناسب. جميع الويدجات قابلة لتغيير الحجم.',
+                            style: TextStyle(fontSize: 12.5, color: Colors.white70),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        _previewCard(
+                          '1. ليرتي · صغير (دولار)',
+                          '2×1',
+                          cCy,
+                          Row(children: [
+                            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('ليرتي · ${s.city}', style: const TextStyle(color: cCy, fontSize: 11, fontWeight: FontWeight.bold)),
+                              Text(s.mkt.toStringAsFixed(2), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                              Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Text(spreadTxt, style: const TextStyle(color: cGold, fontSize: 11, fontWeight: FontWeight.bold)),
+                              ),
+                            ]),
+                          ]),
+                        ),
+                        _previewCard(
+                          '2. ليرتي · متوسط (دولار وذهب)',
+                          '3×2',
+                          cCy,
+                          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('ليرتي · ${s.city}', style: const TextStyle(color: cCy, fontSize: 12, fontWeight: FontWeight.bold)),
+                            Text(s.mkt.toStringAsFixed(2), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+                            Text('= ${fmtNum(s.mkt * 100.0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 11)),
+                            const SizedBox(height: 6),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                              Text('شراء ${fmtTrim(s.buyRate)}', style: const TextStyle(fontSize: 11)),
+                              Text('مبيع ${fmtTrim(s.sellRate)}', style: const TextStyle(fontSize: 11)),
+                              Text('ذهب 21: ${fmtNum(s.gold(21))}', style: const TextStyle(color: cGold, fontSize: 11, fontWeight: FontWeight.bold)),
+                            ]),
+                          ]),
+                        ),
+                        _previewCard(
+                          '3. ليرتي · كبير (لوحة العملات الشاملة)',
+                          '4×3',
+                          cCy,
+                          Column(children: [
+                            Row(children: [
+                              Text('ليرتي · ${s.city}', style: const TextStyle(color: cCy, fontSize: 12, fontWeight: FontWeight.bold)),
+                              const Spacer(),
+                              Text(s.lastUpdateStr, style: const TextStyle(color: cGe, fontSize: 11)),
+                            ]),
+                            const SizedBox(height: 4),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                              Text(s.mkt.toStringAsFixed(2), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+                              Text('رسمي ${fmtTrim(s.off)} | $spreadTxt', style: const TextStyle(color: cGold, fontSize: 11, fontWeight: FontWeight.bold)),
+                            ]),
+                            const SizedBox(height: 6),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                              Text('EUR ${s.rateOf('EUR').toStringAsFixed(1)}', style: const TextStyle(fontSize: 11)),
+                              Text('TRY ${s.rateOf('TRY').toStringAsFixed(2)}', style: const TextStyle(fontSize: 11)),
+                              Text('SAR ${s.rateOf('SAR').toStringAsFixed(1)}', style: const TextStyle(fontSize: 11)),
+                              Text('AED ${s.rateOf('AED').toStringAsFixed(1)}', style: const TextStyle(fontSize: 11)),
+                            ]),
+                            const SizedBox(height: 4),
+                            Text('ذهب 21: ${fmtNum(s.gold(21))} ل.س · ذهب 24: ${fmtNum(s.gold(24))} ل.س', style: const TextStyle(color: cGo, fontSize: 11, fontWeight: FontWeight.bold)),
+                          ]),
+                        ),
+                        _previewCard(
+                          '4. ليرتي · الذهب والفضة',
+                          '3×2',
+                          cGold,
+                          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('الذهب · ${s.city}', style: const TextStyle(color: cGold, fontSize: 12, fontWeight: FontWeight.bold)),
+                            Text('${fmtNum(s.gold(21))} ل.س', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 4),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                              Text('عيار 24: ${fmtNum(s.gold(24))}', style: const TextStyle(fontSize: 11)),
+                              Text('عيار 18: ${fmtNum(s.gold(18))}', style: const TextStyle(fontSize: 11)),
+                              Text('فضة: ${s.silver.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11, color: cGr)),
+                            ]),
+                          ]),
+                        ),
+                        _previewCard(
+                          '5. ليرتي · مواقيت الصلاة (كامل)',
+                          '4×2',
+                          cGe,
+                          Column(children: [
+                            Row(children: [
+                              Text('مواقيت الصلاة · ${s.city}', style: const TextStyle(color: cGe, fontSize: 12, fontWeight: FontWeight.bold)),
+                              const Spacer(),
+                              Text('القادمة: ${s.nextName} $ntStr', style: const TextStyle(color: cGold, fontSize: 11, fontWeight: FontWeight.bold)),
+                            ]),
+                            const SizedBox(height: 8),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                              Column(children: [const Text('الفجر', style: TextStyle(fontSize: 10, color: cGr)), Text(fmtH(ph['fajr']!), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))]),
+                              Column(children: [const Text('الظهر', style: TextStyle(fontSize: 10, color: cGr)), Text(fmtH(ph['dhuhr']!), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))]),
+                              Column(children: [const Text('العصر', style: TextStyle(fontSize: 10, color: cGr)), Text(fmtH(ph['asr']!), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))]),
+                              Column(children: [const Text('المغرب', style: TextStyle(fontSize: 10, color: cGr)), Text(fmtH(ph['maghrib']!), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))]),
+                              Column(children: [const Text('العشاء', style: TextStyle(fontSize: 10, color: cGr)), Text(fmtH(ph['isha']!), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))]),
+                            ]),
+                          ]),
+                        ),
+                        _previewCard(
+                          '6. ليرتي · الصلاة القادمة (صغير)',
+                          '2×2',
+                          cGe,
+                          Center(
+                            child: Column(children: [
+                              Text(s.city, style: const TextStyle(color: cGe, fontSize: 11, fontWeight: FontWeight.bold)),
+                              Text(s.nextName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                              Text(ntStr, style: const TextStyle(color: cGold, fontSize: 22, fontWeight: FontWeight.bold)),
+                            ]),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               );
             }
           }
@@ -2871,7 +3896,7 @@ jobs:
                               Expanded(
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text('موقعي الحالي · ${s.city}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                  const Text('آخر تحديث: 31 كانون الأول، 3:06 م', style: TextStyle(fontSize: 11, color: cGr)),
+                                  Text('آخر تحديث: ${s.lastUpdateStr}', style: const TextStyle(fontSize: 11, color: cGr)),
                                 ]),
                               ),
                               GestureDetector(onTap: s.detectLoc, child: const Text('تحديث', style: TextStyle(color: cCy, fontWeight: FontWeight.bold))),
@@ -2887,6 +3912,7 @@ jobs:
                                   s.lon = (kCities[i]['lo'] as num).toDouble();
                                   s.save();
                                   s.schedAdhan();
+                                  s.pushWidget();
                                   s.notifyListeners();
                                 },
                                 child: Container(
@@ -3024,6 +4050,42 @@ jobs:
                         Glass(
                           c: Column(children: [
                             ListTile(
+                              leading: const Icon(Icons.vpn_key_outlined, color: cCy),
+                              title: const Text('مفتاح SYPNow API (المزامنة المباشرة)'),
+                              subtitle: Text(st.sypNowKey.trim().isEmpty ? 'غير مضبوط — اضغط للإدخال' : 'مُفعّل (${st.rateSource})', style: TextStyle(fontSize: 12, color: st.sypNowKey.trim().isEmpty ? cGo : cGe)),
+                              onTap: () {
+                                final c = TextEditingController(text: st.sypNowKey);
+                                showDialog(
+                                  context: context,
+                                  builder: (ctx) {
+                                    return AlertDialog(
+                                      backgroundColor: cdBg,
+                                      title: const Text('مفتاح SYPNow API'),
+                                      content: TextField(
+                                        controller: c,
+                                        decoration: const InputDecoration(
+                                          hintText: 'spn_...',
+                                          labelText: 'احصل على مفتاح مجاني من sypnow.com/en/api',
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                                        ElevatedButton(
+                                          onPressed: () async {
+                                            st.sypNowKey = c.text.trim();
+                                            await st.save();
+                                            await st.refresh();
+                                            if (ctx.mounted) Navigator.pop(ctx);
+                                          },
+                                          child: const Text('حفظ ومزامنة'),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                            ListTile(
                               leading: const Icon(Icons.tune, color: cCy),
                               title: const Text('تعديل سعر السوق اليدوي'),
                               subtitle: Text('الحالي: ${st.base.toStringAsFixed(2)} ل.س', style: const TextStyle(fontSize: 12, color: cGr)),
@@ -3046,15 +4108,16 @@ jobs:
                                           child: const Text('تلقائي'),
                                         ),
                                         ElevatedButton(
-                                          onPressed: () {
+                                          onPressed: () async {
                                             final v = double.tryParse(c.text);
                                             if (v != null) {
                                               st.base = v;
                                               st.manual = true;
-                                              st.save();
+                                              await st.save();
+                                              await st.pushWidget();
                                               st.notifyListeners();
                                             }
-                                            Navigator.pop(ctx);
+                                            if (ctx.mounted) Navigator.pop(ctx);
                                           },
                                           child: const Text('حفظ'),
                                         ),
@@ -3071,7 +4134,7 @@ jobs:
                             ),
                             ListTile(
                               leading: const Icon(Icons.refresh, color: cCy),
-                              title: const Text('تحديث البيانات الآن'),
+                              title: const Text('تحديث البيانات والويدجات الآن'),
                               onTap: st.refresh,
                             ),
                           ]),
@@ -3086,12 +4149,14 @@ jobs:
           EOF
 
       - name: Build APK
+        env:
+          SYPNOW_API_KEY: ${{ secrets.SYPNOW_API_KEY }}
         run: |
           cd lirati
           flutter pub get
           for i in 1 2 3; do
             echo "Build attempt $i..."
-            if flutter build apk --release; then
+            if flutter build apk --release --dart-define=SYPNOW_API_KEY="${SYPNOW_API_KEY:-}"; then
               exit 0
             fi
             if [ "$i" -lt 3 ]; then

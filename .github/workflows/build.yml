@@ -28,12 +28,383 @@ jobs:
       - name: Create Flutter project
         run: flutter create --org com.lirati --project-name lirati lirati
 
-      - name: Copy our files
+      - name: Write pubspec.yaml
         run: |
-          cp src/pubspec.yaml lirati/pubspec.yaml
-          cp src/main.dart lirati/lib/main.dart
+          cat > lirati/pubspec.yaml << 'EOF'
+          name: lirati
+          description: ليرتي - دليل الأسعار السورية
+          publish_to: 'none'
+          version: 1.0.0+1
 
-      - name: Set AndroidManifest
+          environment:
+            sdk: '>=3.0.0 <4.0.0'
+
+          dependencies:
+            flutter:
+              sdk: flutter
+            flutter_localizations:
+              sdk: flutter
+            provider: ^6.1.1
+
+          flutter:
+            uses-material-design: true
+          EOF
+
+      - name: Write main.dart
+        run: |
+          cat > lirati/lib/main.dart << 'EOF'
+          import 'package:flutter/material.dart';
+          import 'package:flutter_localizations/flutter_localizations.dart';
+          import 'package:provider/provider.dart';
+
+          class CurrencyRate {
+            final String code, nameAr, source;
+            final double buy, sell;
+            final double? previousSell;
+            final DateTime updatedAt;
+            CurrencyRate({required this.code, required this.nameAr, required this.buy, required this.sell, required this.source, this.previousSell, required this.updatedAt});
+            double? get changePercent => (previousSell == null || previousSell == 0) ? null : ((sell - previousSell!) / previousSell!) * 100;
+            bool get isUp => previousSell != null && sell > previousSell!;
+            bool get isDown => previousSell != null && sell < previousSell!;
+          }
+
+          class FuelPrice {
+            final String nameAr, unit;
+            final double price;
+            final double? previousPrice;
+            final DateTime updatedAt;
+            FuelPrice({required this.nameAr, required this.price, required this.unit, this.previousPrice, required this.updatedAt});
+            bool get isUp => previousPrice != null && price > previousPrice!;
+            bool get isDown => previousPrice != null && price < previousPrice!;
+          }
+
+          class MetalPrice {
+            final String nameAr, karat, unit;
+            final double pricePerGram;
+            final double? previousPrice;
+            final DateTime updatedAt;
+            MetalPrice({required this.nameAr, required this.karat, required this.pricePerGram, this.unit = 'ل.س / غرام', this.previousPrice, required this.updatedAt});
+            bool get isUp => previousPrice != null && pricePerGram > previousPrice!;
+            bool get isDown => previousPrice != null && pricePerGram < previousPrice!;
+          }
+
+          class ApiService {
+            Future<List<CurrencyRate>> fetchCurrencyRates() async {
+              await Future.delayed(const Duration(milliseconds: 300));
+              final now = DateTime.now();
+              return [
+                CurrencyRate(code: 'USD', nameAr: 'دولار أمريكي', buy: 15000, sell: 15200, source: 'official', previousSell: 14900, updatedAt: now),
+                CurrencyRate(code: 'USD', nameAr: 'دولار أمريكي (موازي)', buy: 14800, sell: 15000, source: 'parallel', previousSell: 15100, updatedAt: now),
+                CurrencyRate(code: 'EUR', nameAr: 'يورو', buy: 16200, sell: 16500, source: 'official', previousSell: 16000, updatedAt: now),
+                CurrencyRate(code: 'TRY', nameAr: 'ليرة تركية', buy: 430, sell: 440, source: 'official', previousSell: 435, updatedAt: now),
+                CurrencyRate(code: 'SAR', nameAr: 'ريال سعودي', buy: 4000, sell: 4060, source: 'official', previousSell: 4000, updatedAt: now),
+                CurrencyRate(code: 'AED', nameAr: 'درهم إماراتي', buy: 4080, sell: 4140, source: 'official', previousSell: 4080, updatedAt: now),
+              ];
+            }
+
+            Future<List<FuelPrice>> fetchFuelPrices() async {
+              await Future.delayed(const Duration(milliseconds: 200));
+              final now = DateTime.now();
+              return [
+                FuelPrice(nameAr: 'بنزين 95', price: 195, unit: 'ل.س / ليتر', previousPrice: 190, updatedAt: now),
+                FuelPrice(nameAr: 'بنزين 90', price: 185, unit: 'ل.س / ليتر', previousPrice: 185, updatedAt: now),
+                FuelPrice(nameAr: 'مازوت', price: 150, unit: 'ل.س / ليتر', previousPrice: 155, updatedAt: now),
+                FuelPrice(nameAr: 'غاز منزلي (أسطوانة)', price: 18000, unit: 'ل.س / أسطوانة', previousPrice: 17000, updatedAt: now),
+              ];
+            }
+
+            Future<List<MetalPrice>> fetchMetalPrices() async {
+              await Future.delayed(const Duration(milliseconds: 200));
+              final now = DateTime.now();
+              return [
+                MetalPrice(nameAr: 'ذهب', karat: 'عيار 24', pricePerGram: 17000, previousPrice: 16800, updatedAt: now),
+                MetalPrice(nameAr: 'ذهب', karat: 'عيار 21', pricePerGram: 14800, previousPrice: 14700, updatedAt: now),
+                MetalPrice(nameAr: 'ذهب', karat: 'عيار 18', pricePerGram: 12700, previousPrice: 12600, updatedAt: now),
+                MetalPrice(nameAr: 'فضة', karat: 'عيار 925', pricePerGram: 215, previousPrice: 210, updatedAt: now),
+              ];
+            }
+          }
+
+          class RatesProvider with ChangeNotifier {
+            final _api = ApiService();
+            List<CurrencyRate> currencyRates = [];
+            List<FuelPrice> fuelPrices = [];
+            List<MetalPrice> metalPrices = [];
+            bool isLoading = false;
+            DateTime? lastUpdated;
+
+            List<CurrencyRate> get officialRates => currencyRates.where((r) => r.source == 'official').toList();
+            List<CurrencyRate> get parallelRates => currencyRates.where((r) => r.source == 'parallel').toList();
+
+            Future<void> loadAll() async {
+              isLoading = true;
+              notifyListeners();
+              try {
+                final res = await Future.wait([_api.fetchCurrencyRates(), _api.fetchFuelPrices(), _api.fetchMetalPrices()]);
+                currencyRates = res[0] as List<CurrencyRate>;
+                fuelPrices = res[1] as List<FuelPrice>;
+                metalPrices = res[2] as List<MetalPrice>;
+                lastUpdated = DateTime.now();
+              } catch (_) {}
+              isLoading = false;
+              notifyListeners();
+            }
+          }
+
+          class SectionHeader extends StatelessWidget {
+            final String title;
+            final IconData icon;
+            const SectionHeader({super.key, required this.title, required this.icon});
+            @override
+            Widget build(BuildContext context) {
+              final t = Theme.of(context);
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: t.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(8)),
+                    child: Icon(icon, color: t.colorScheme.onPrimaryContainer),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                ]),
+              );
+            }
+          }
+
+          class RateCard extends StatelessWidget {
+            final CurrencyRate rate;
+            const RateCard({super.key, required this.rate});
+            @override
+            Widget build(BuildContext context) {
+              final t = Theme.of(context);
+              final up = rate.isUp, down = rate.isDown;
+              final col = up ? Colors.red : (down ? Colors.green : Colors.grey);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(children: [
+                    Row(children: [
+                      CircleAvatar(
+                        backgroundColor: t.colorScheme.primaryContainer,
+                        child: Text(rate.code, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: t.colorScheme.onPrimaryContainer)),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(rate.nameAr, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                        Text(rate.source == 'official' ? 'السعر الرسمي' : 'السوق الموازي', style: TextStyle(fontSize: 12, color: rate.source == 'official' ? Colors.green[700] : Colors.orange[700])),
+                      ])),
+                      if (rate.changePercent != null)
+                        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                          Icon(up ? Icons.arrow_upward : (down ? Icons.arrow_downward : Icons.remove), size: 16, color: col),
+                          Text('${rate.changePercent!.abs().toStringAsFixed(2)}%', style: TextStyle(fontSize: 12, color: col, fontWeight: FontWeight.bold)),
+                        ]),
+                    ]),
+                    const Divider(height: 20),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                      Column(children: [
+                        Text('شراء', style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                        Text('${rate.buy.toStringAsFixed(0)} ل.س', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: t.colorScheme.primary)),
+                      ]),
+                      Column(children: [
+                        Text('مبيع', style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                        Text('${rate.sell.toStringAsFixed(0)} ل.س', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: t.colorScheme.primary)),
+                      ]),
+                    ]),
+                  ]),
+                ),
+              );
+            }
+          }
+
+          class FuelCard extends StatelessWidget {
+            final FuelPrice fuel;
+            const FuelCard({super.key, required this.fuel});
+            @override
+            Widget build(BuildContext context) {
+              final t = Theme.of(context);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  leading: CircleAvatar(backgroundColor: t.colorScheme.primaryContainer, child: Icon(Icons.local_gas_station, color: t.colorScheme.onPrimaryContainer)),
+                  title: Text(fuel.nameAr, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(fuel.unit, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                  trailing: Text('${fuel.price.toStringAsFixed(0)} ل.س', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: t.colorScheme.primary)),
+                ),
+              );
+            }
+          }
+
+          class MetalCard extends StatelessWidget {
+            final MetalPrice metal;
+            const MetalCard({super.key, required this.metal});
+            @override
+            Widget build(BuildContext context) {
+              final t = Theme.of(context);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  leading: CircleAvatar(backgroundColor: metal.nameAr == 'ذهب' ? Colors.amber.shade100 : Colors.grey.shade300, child: Icon(Icons.diamond, color: metal.nameAr == 'ذهب' ? Colors.amber[800] : Colors.grey[700])),
+                  title: Text('${metal.nameAr} ${metal.karat}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(metal.unit, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                  trailing: Text('${metal.pricePerGram.toStringAsFixed(0)} ل.س', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: t.colorScheme.primary)),
+                ),
+              );
+            }
+          }
+
+          class LastUpdated extends StatelessWidget {
+            final DateTime? date;
+            const LastUpdated({super.key, this.date});
+            @override
+            Widget build(BuildContext context) {
+              if (date == null) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(Icons.update, size: 14, color: Colors.grey[600]),
+                  const SizedBox(width: 4),
+                  Text('آخر تحديث: ${date!.hour}:${date!.minute.toString().padLeft(2, '0')}', style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                ]),
+              );
+            }
+          }
+
+          class DashboardScreen extends StatelessWidget {
+            const DashboardScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              final p = context.watch<RatesProvider>();
+              if (p.isLoading && p.currencyRates.isEmpty) return const Center(child: CircularProgressIndicator());
+              final usd = p.currencyRates.where((r) => r.code == 'USD').toList();
+              final others = p.currencyRates.where((r) => r.code != 'USD').toList();
+              return RefreshIndicator(
+                onRefresh: p.loadAll,
+                child: ListView(padding: const EdgeInsets.all(12), children: [
+                  LastUpdated(date: p.lastUpdated),
+                  const SectionHeader(title: 'الدولار الأمريكي', icon: Icons.attach_money),
+                  ...usd.map((r) => RateCard(rate: r)),
+                  const SizedBox(height: 16),
+                  const SectionHeader(title: 'المحروقات', icon: Icons.local_gas_station),
+                  ...p.fuelPrices.map((f) => FuelCard(fuel: f)),
+                  const SizedBox(height: 16),
+                  const SectionHeader(title: 'الذهب والفضة', icon: Icons.diamond),
+                  ...p.metalPrices.map((m) => MetalCard(metal: m)),
+                  const SizedBox(height: 16),
+                  const SectionHeader(title: 'عملات أخرى', icon: Icons.currency_exchange),
+                  ...others.map((r) => RateCard(rate: r)),
+                ]),
+              );
+            }
+          }
+
+          class CurrencyScreen extends StatelessWidget {
+            const CurrencyScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              final p = context.watch<RatesProvider>();
+              return RefreshIndicator(
+                onRefresh: p.loadAll,
+                child: ListView(padding: const EdgeInsets.all(12), children: [
+                  const SectionHeader(title: 'السعر الرسمي', icon: Icons.account_balance),
+                  ...p.officialRates.map((r) => RateCard(rate: r)),
+                  const SizedBox(height: 16),
+                  const SectionHeader(title: 'السوق الموازي', icon: Icons.trending_up),
+                  ...p.parallelRates.map((r) => RateCard(rate: r)),
+                ]),
+              );
+            }
+          }
+
+          class FuelScreen extends StatelessWidget {
+            const FuelScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              final p = context.watch<RatesProvider>();
+              return RefreshIndicator(
+                onRefresh: p.loadAll,
+                child: ListView(padding: const EdgeInsets.all(12), children: [
+                  ...p.fuelPrices.map((f) => FuelCard(fuel: f)),
+                ]),
+              );
+            }
+          }
+
+          class GoldScreen extends StatelessWidget {
+            const GoldScreen({super.key});
+            @override
+            Widget build(BuildContext context) {
+              final p = context.watch<RatesProvider>();
+              return RefreshIndicator(
+                onRefresh: p.loadAll,
+                child: ListView(padding: const EdgeInsets.all(12), children: [
+                  ...p.metalPrices.map((m) => MetalCard(metal: m)),
+                ]),
+              );
+            }
+          }
+
+          class HomeScreen extends StatefulWidget {
+            const HomeScreen({super.key});
+            @override
+            State<HomeScreen> createState() => _HomeScreenState();
+          }
+
+          class _HomeScreenState extends State<HomeScreen> {
+            int idx = 0;
+            static const screens = [DashboardScreen(), CurrencyScreen(), FuelScreen(), GoldScreen()];
+            static const titles = ['ليرتي - الأسعار', 'أسعار الصرف', 'المحروقات', 'الذهب والفضة'];
+            @override
+            Widget build(BuildContext context) {
+              return Scaffold(
+                appBar: AppBar(title: Text(titles[idx]), centerTitle: true),
+                body: screens[idx],
+                bottomNavigationBar: NavigationBar(
+                  selectedIndex: idx,
+                  onDestinationSelected: (i) => setState(() => idx = i),
+                  destinations: const [
+                    NavigationDestination(icon: Icon(Icons.dashboard), label: 'الرئيسية'),
+                    NavigationDestination(icon: Icon(Icons.currency_exchange), label: 'العملات'),
+                    NavigationDestination(icon: Icon(Icons.local_gas_station), label: 'المحروقات'),
+                    NavigationDestination(icon: Icon(Icons.diamond), label: 'المعادن'),
+                  ],
+                ),
+              );
+            }
+          }
+
+          void main() {
+            runApp(MultiProvider(
+              providers: [ChangeNotifierProvider(create: (_) => RatesProvider()..loadAll())],
+              child: const LiratiApp(),
+            ));
+          }
+
+          class LiratiApp extends StatelessWidget {
+            const LiratiApp({super.key});
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                title: 'ليرتي',
+                debugShowCheckedModeBanner: false,
+                theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1E88E5))),
+                locale: const Locale('ar', 'SY'),
+                supportedLocales: const [Locale('ar', 'SY'), Locale('en', 'US')],
+                localizationsDelegates: const [
+                  GlobalMaterialLocalizations.delegate,
+                  GlobalWidgetsLocalizations.delegate,
+                  GlobalCupertinoLocalizations.delegate,
+                ],
+                builder: (c, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+                home: const HomeScreen(),
+              );
+            }
+          }
+          EOF
+
+      - name: Write AndroidManifest
         run: |
           cat > lirati/android/app/src/main/AndroidManifest.xml << 'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -65,6 +436,9 @@ jobs:
               </application>
           </manifest>
           EOF
+
+      - name: Accept Android licenses
+        run: yes | flutter doctor --android-licenses || true
 
       - name: Install dependencies
         working-directory: lirati

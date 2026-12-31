@@ -106,7 +106,8 @@ jobs:
               wGold = p.getDouble('wGold') ?? 21.0;
               wUsd = p.getDouble('wUsd') ?? 500.0;
               wSyp = p.getDouble('wSyp') ?? 1000.0;
-              myVote = p.getInt('myVote');
+              final mv = p.getInt('myVote');
+              myVote = (mv != null && mv > 0) ? mv : null;
               final vs = p.getString('votes');
               if (vs != null) {
                 final m = jsonDecode(vs) as Map<String, dynamic>;
@@ -215,7 +216,9 @@ jobs:
 
             void vote(int v) {
               if (myVote == v) return;
-              if (myVote != null) votes[myVote!] = (votes[myVote!]! - 1).clamp(0, 999);
+              if (myVote != null && votes.containsKey(myVote)) {
+                votes[myVote!] = ((votes[myVote!] ?? 0) - 1).clamp(0, 999);
+              }
               myVote = v;
               votes[v] = (votes[v] ?? 0) + 1;
               save();
@@ -235,7 +238,7 @@ jobs:
             Widget build(BuildContext context) {
               return ClipRRect(
                 borderRadius: BorderRadius.circular(rad),
-                child: ui.BackdropFilter(
+                child: BackdropFilter(
                   filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                   child: Container(
                     padding: pad,

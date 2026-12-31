@@ -31,7 +31,7 @@ jobs:
           name: lirati
           description: Lirati Premium Syria Prices
           publish_to: 'none'
-          version: 3.2.0+5
+          version: 3.3.0+6
           environment:
             sdk: '>=3.0.0 <4.0.0'
           dependencies:
@@ -60,12 +60,14 @@ jobs:
           import android.content.ComponentName
           import android.content.Context
           import android.content.Intent
+          import android.content.IntentFilter
           import android.graphics.Color
           import android.graphics.PixelFormat
           import android.graphics.drawable.GradientDrawable
           import android.location.Location
           import android.location.LocationListener
           import android.location.LocationManager
+          import android.net.ConnectivityManager
           import android.net.Uri
           import android.os.Build
           import android.os.Bundle
@@ -84,18 +86,33 @@ jobs:
 
           class MainActivity : FlutterActivity() {
               private val CH = "com.osama.lirati/native"
+              private var methodChannel: MethodChannel? = null
               private var ovView: LinearLayout? = null
               private var ovText: TextView? = null
+              private var netReceiver: BroadcastReceiver? = null
+              private var lastNet: Boolean? = null
+
+              private fun isNetConnected(): Boolean {
+                  return try {
+                      val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                      val info = cm.activeNetworkInfo
+                      info != null && info.isConnected
+                  } catch (_: Exception) {
+                      false
+                  }
+              }
 
               override fun configureFlutterEngine(fe: FlutterEngine) {
                   super.configureFlutterEngine(fe)
-                  MethodChannel(fe.dartExecutor.binaryMessenger, CH).setMethodCallHandler { c, r ->
+                  methodChannel = MethodChannel(fe.dartExecutor.binaryMessenger, CH)
+                  methodChannel?.setMethodCallHandler { c, r ->
                       when (c.method) {
                           "getSaved" -> r.success(getSharedPreferences("LiratiData", 0).getString("json", "{}"))
                           "saveData" -> {
                               getSharedPreferences("LiratiData", 0).edit().putString("json", c.argument<String>("json") ?: "{}").apply()
                               r.success(true)
                           }
+                          "isConnected" -> r.success(isNetConnected())
                           "requestPermissions" -> {
                               if (Build.VERSION.SDK_INT >= 23) {
                                   val p = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -172,6 +189,41 @@ jobs:
                           else -> r.notImplemented()
                       }
                   }
+
+                  netReceiver = object : BroadcastReceiver() {
+                      override fun onReceive(context: Context?, intent: Intent?) {
+                          val conn = isNetConnected()
+                          if (lastNet != conn) {
+                              lastNet = conn
+                              methodChannel?.invokeMethod("networkChanged", conn)
+                          }
+                      }
+                  }
+                  try {
+                      val filter = IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION)
+                      if (Build.VERSION.SDK_INT >= 33) {
+                          registerReceiver(netReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                      } else {
+                          registerReceiver(netReceiver, filter)
+                      }
+                      lastNet = isNetConnected()
+                  } catch (_: Exception) {}
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  val conn = isNetConnected()
+                  if (lastNet != conn) {
+                      lastNet = conn
+                      methodChannel?.invokeMethod("networkChanged", conn)
+                  }
+              }
+
+              override fun onDestroy() {
+                  try {
+                      netReceiver?.let { unregisterReceiver(it) }
+                  } catch (_: Exception) {}
+                  super.onDestroy()
               }
 
               private fun channel(ch: String, name: String) {
@@ -399,6 +451,7 @@ jobs:
           ];
 
           final MethodChannel native = const MethodChannel('com.osama.lirati/native');
+          final GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
 
           void main() {
             WidgetsFlutterBinding.ensureInitialized();
@@ -527,6 +580,7 @@ jobs:
             List<Map<String, dynamic>> assets = [];
             DateTime? lastUpdated;
             Timer? _autoTimer;
+            bool _notifiedConn = false;
 
             double get spread => (kCities[ci]['sp'] as num).toDouble();
             String get city => kCities[ci]['n'] as String;
@@ -541,6 +595,14 @@ jobs:
             }
 
             Future<void> init() async {
+              native.setMethodCallHandler((call) async {
+                if (call.method == 'networkChanged') {
+                  final conn = call.arguments == true;
+                  await onNetworkChanged(conn);
+                }
+                return null;
+              });
+
               try {
                 await native.invokeMethod('requestPermissions');
                 final js = await native.invokeMethod('getSaved') as String?;
@@ -582,13 +644,25 @@ jobs:
                   }
                 }
               } catch (_) {}
+
+              try {
+                final conn = await native.invokeMethod('isConnected') as bool?;
+                if (conn == true) online = true;
+              } catch (_) {}
+
               await refresh();
               if (overlay) {
                 pushOverlay();
               }
               _autoTimer?.cancel();
-              _autoTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-                refresh();
+              _autoTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+                if (online) {
+                  if (lastUpdated == null || DateTime.now().difference(lastUpdated!).inSeconds >= 60) {
+                    refresh();
+                  }
+                } else {
+                  refresh();
+                }
               });
             }
 
@@ -625,6 +699,53 @@ jobs:
               } catch (_) {}
             }
 
+            void _notifyConnected() {
+              if (_notifiedConn) return;
+              _notifiedConn = true;
+              messengerKey.currentState?.showSnackBar(
+                SnackBar(
+                  backgroundColor: const Color(0xFF0E3B2E),
+                  duration: const Duration(seconds: 4),
+                  behavior: SnackBarBehavior.floating,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: const BorderSide(color: cGe),
+                  ),
+                  content: Row(
+                    children: [
+                      const Icon(Icons.wifi, color: cGe),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'تم الاتصال بالإنترنت · تم تحديث الأسعار تلقائياً',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+              notif(1099, 'متصل بالإنترنت', 'تم تحديث الأسعار تلقائياً في $city');
+              Future.delayed(const Duration(seconds: 8), () {
+                _notifiedConn = false;
+              });
+            }
+
+            Future<void> onNetworkChanged(bool conn) async {
+              if (conn) {
+                if (!online) {
+                  await refresh();
+                } else {
+                  _notifyConnected();
+                }
+              } else {
+                if (online) {
+                  online = false;
+                  notifyListeners();
+                }
+              }
+            }
+
             Future<void> refresh() async {
               if (_busy) return;
               _busy = true;
@@ -633,7 +754,9 @@ jobs:
                 notifyListeners();
               }
 
+              final wasOnline = online;
               bool currOk = false;
+
               try {
                 final rawRes = await getUrl('https://open.er-api.com/v6/latest/USD');
                 final d = jsonDecode(rawRes) as Map<String, dynamic>;
@@ -659,6 +782,9 @@ jobs:
                 }
                 rates['USD'] = 1.0;
                 lastUpdated = DateTime.now();
+                if (!wasOnline) {
+                  _notifyConnected();
+                }
               } else {
                 online = false;
               }
@@ -752,7 +878,6 @@ jobs:
               } catch (_) {}
             }
 
-            // 1 USD = X units of currency code
             double usdTo(String c) {
               final code = c.toUpperCase();
               if (code == 'USD') return 1.0;
@@ -779,7 +904,6 @@ jobs:
               return fb[code] ?? 1.0;
             }
 
-            // Value of 1 unit of currency in SYP
             double rateOf(String c) {
               final code = c.toUpperCase();
               if (code == 'SYP') return 1.0;
@@ -788,7 +912,6 @@ jobs:
               return mkt / usdTo(code);
             }
 
-            // Automatic exact conversion
             double convert(double amt, String from, String to) {
               final f = from.toUpperCase();
               final t = to.toUpperCase();
@@ -973,6 +1096,33 @@ jobs:
             }
           }
 
+          class DropletPainter extends CustomPainter {
+            final double scale;
+            DropletPainter(this.scale);
+            @override
+            void paint(Canvas canvas, Size size) {
+              final center = Offset(size.width / 2, size.height / 2);
+              final r = 24.0 * scale;
+              for (int i = 2; i >= 1; i--) {
+                final rr = r * (1 + i * 0.28);
+                canvas.drawCircle(center, rr, Paint()..color = cCy.withOpacity(0.07 / i)..style = PaintingStyle.fill);
+                canvas.drawCircle(center, rr, Paint()..color = cCy.withOpacity(0.35 / i)..style = PaintingStyle.stroke..strokeWidth = 1.2);
+              }
+              final rect = Rect.fromCircle(center: center, radius: r);
+              final paint = Paint()
+                ..shader = RadialGradient(
+                  center: const Alignment(-0.35, -0.35),
+                  colors: [Colors.white.withOpacity(0.95), const Color(0x8800E5FF), const Color(0xCC0066AA), const Color(0x2200E5FF)],
+                  stops: const [0.0, 0.35, 0.8, 1.0],
+                ).createShader(rect);
+              canvas.drawCircle(center, r, paint);
+              canvas.drawCircle(Offset(center.dx - r * 0.35, center.dy - r * 0.35), r * 0.22, Paint()..color = Colors.white.withOpacity(0.75));
+              canvas.drawCircle(center, r, Paint()..color = Colors.white.withOpacity(0.5)..style = PaintingStyle.stroke..strokeWidth = 1.4);
+            }
+            @override
+            bool shouldRepaint(covariant DropletPainter old) => old.scale != scale;
+          }
+
           class LiratiApp extends StatelessWidget {
             const LiratiApp({super.key});
             @override
@@ -980,6 +1130,7 @@ jobs:
               return MaterialApp(
                 title: 'ليرتي',
                 debugShowCheckedModeBanner: false,
+                scaffoldMessengerKey: messengerKey,
                 theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: bgD, primaryColor: cCy),
                 builder: (_, ch) => Directionality(textDirection: TextDirection.rtl, child: ch!),
                 home: const Home(),
@@ -995,20 +1146,64 @@ jobs:
 
           class _HomeState extends State<Home> {
             int ix = 0;
+            late PageController _pc;
             Timer? _tm;
+            Offset? _pDown;
+            Offset _pCur = Offset.zero;
+            double _dropScale = 0;
+            bool _horiz = false;
+
             @override
             void initState() {
               super.initState();
+              _pc = PageController(initialPage: 0);
               st.init();
               _tm = Timer.periodic(const Duration(seconds: 1), (_) {
                 if (mounted) setState(() {});
               });
             }
+
             @override
             void dispose() {
               _tm?.cancel();
+              _pc.dispose();
               super.dispose();
             }
+
+            void goPage(int i) {
+              if (i == ix) return;
+              _pc.animateToPage(i, duration: const Duration(milliseconds: 520), curve: Curves.easeOutCubic).then((_) {
+                if (mounted) setState(() => ix = i);
+              });
+              setState(() => ix = i);
+            }
+
+            void _releaseDrop() {
+              _pDown = null;
+              if (_horiz) {
+                setState(() {
+                  _horiz = false;
+                  _dropScale = 0;
+                });
+              }
+            }
+
+            void _tapPulse(Offset pos) {
+              setState(() {
+                _pCur = pos;
+                _horiz = true;
+                _dropScale = 1.1;
+              });
+              Future.delayed(const Duration(milliseconds: 240), () {
+                if (mounted) {
+                  setState(() {
+                    _horiz = false;
+                    _dropScale = 0;
+                  });
+                }
+              });
+            }
+
             @override
             Widget build(BuildContext context) {
               return AnimatedBuilder(
@@ -1021,39 +1216,210 @@ jobs:
                     const WalletTab(),
                     const MoreTab(),
                   ];
-                  return Bg(Scaffold(
-                    backgroundColor: Colors.transparent,
-                    extendBody: true,
-                    body: SafeArea(child: IndexedStack(index: ix, children: pages)),
-                    bottomNavigationBar: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                      child: Glass(
-                        r: 26,
-                        p: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                        c: BottomNavigationBar(
-                          currentIndex: ix,
-                          onTap: (i) => setState(() => ix = i),
-                          type: BottomNavigationBarType.fixed,
-                          backgroundColor: Colors.transparent,
-                          elevation: 0,
-                          selectedItemColor: cCy,
-                          unselectedItemColor: cGr,
-                          selectedFontSize: 11,
-                          unselectedFontSize: 10,
-                          items: [
-                            BottomNavigationBarItem(icon: const Icon(Icons.payments_outlined), activeIcon: const Icon(Icons.payments), label: T('prices')),
-                            BottomNavigationBarItem(icon: const Icon(Icons.trending_up), label: T('markets')),
-                            BottomNavigationBarItem(icon: const Icon(Icons.swap_horiz), label: T('convert')),
-                            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet_outlined), activeIcon: const Icon(Icons.account_balance_wallet), label: T('wallet')),
-                            BottomNavigationBarItem(icon: const Icon(Icons.grid_view_outlined), activeIcon: const Icon(Icons.grid_view), label: T('more')),
+                  final navItems = [
+                    (Icons.payments_outlined, Icons.payments, T('prices')),
+                    (Icons.trending_up, Icons.trending_up, T('markets')),
+                    (Icons.swap_horiz, Icons.swap_horiz, T('convert')),
+                    (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, T('wallet')),
+                    (Icons.grid_view_outlined, Icons.grid_view, T('more')),
+                  ];
+                  final size = MediaQuery.of(context).size;
+
+                  return Bg(
+                    Scaffold(
+                      backgroundColor: Colors.transparent,
+                      extendBody: true,
+                      body: SafeArea(
+                        child: Stack(
+                          children: [
+                            Listener(
+                              onPointerDown: (e) {
+                                _pDown = e.position;
+                                _pCur = e.position;
+                                _horiz = false;
+                              },
+                              onPointerMove: (e) {
+                                if (_pDown == null) return;
+                                final d = e.position - _pDown!;
+                                if (!_horiz && d.dx.abs() > d.dy.abs() && d.dx.abs() > 6) {
+                                  _horiz = true;
+                                }
+                                if (_horiz) {
+                                  setState(() {
+                                    _pCur = e.position;
+                                    _dropScale = (1.0 + d.dx.abs() / 260).clamp(0.7, 1.9);
+                                  });
+                                }
+                              },
+                              onPointerUp: (_) => _releaseDrop(),
+                              onPointerCancel: (_) => _releaseDrop(),
+                              child: PageView.builder(
+                                controller: _pc,
+                                physics: const BouncingScrollPhysics(),
+                                itemCount: 5,
+                                onPageChanged: (i) => setState(() => ix = i),
+                                itemBuilder: (ctx, i) {
+                                  return AnimatedBuilder(
+                                    animation: _pc,
+                                    builder: (_, child) {
+                                      double page = _pc.hasClients && _pc.position.haveDimensions
+                                          ? (_pc.page ?? i.toDouble())
+                                          : i.toDouble();
+                                      double diff = i - page;
+                                      double abs = diff.abs().clamp(0.0, 1.0);
+                                      double scale = 1.0 - abs * 0.16;
+                                      double radius = abs * 30;
+                                      double opacity = (1.0 - abs * 0.35).clamp(0.6, 1.0);
+                                      return Transform(
+                                        alignment: Alignment.center,
+                                        transform: Matrix4.identity()
+                                          ..setEntry(3, 2, 0.0012)
+                                          ..translate(0.0, abs * 18.0, 0.0)
+                                          ..scale(scale, scale, 1.0)
+                                          ..rotateZ(diff * 0.015),
+                                        child: Opacity(
+                                          opacity: opacity,
+                                          child: ClipRRect(
+                                            borderRadius: BorderRadius.circular(radius),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                borderRadius: BorderRadius.circular(radius),
+                                                border: abs > 0.01
+                                                    ? Border.all(color: cCy.withOpacity(0.25 * abs), width: 1.2)
+                                                    : null,
+                                                boxShadow: abs > 0.01
+                                                    ? [BoxShadow(color: cCy.withOpacity(0.12 * abs), blurRadius: 24, spreadRadius: 2)]
+                                                    : null,
+                                              ),
+                                              child: child,
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    child: pages[i],
+                                  );
+                                },
+                              ),
+                            ),
+                            if (_horiz)
+                              Positioned(
+                                left: _pCur.dx - 48,
+                                top: _pCur.dy - 48,
+                                child: IgnorePointer(
+                                  child: CustomPaint(
+                                    size: const Size(96, 96),
+                                    painter: DropletPainter(scale: _dropScale),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
+                      bottomNavigationBar: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                        child: Glass(
+                          r: 28,
+                          p: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                          c: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: List.generate(5, (i) {
+                              final sel = ix == i;
+                              final it = navItems[i];
+                              return Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    if (ix != i) {
+                                      _tapPulse(Offset(size.width * (1 - (i + 0.5) / 5), size.height - 44));
+                                      goPage(i);
+                                    }
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 280),
+                                    curve: Curves.easeOutBack,
+                                    padding: const EdgeInsets.symmetric(vertical: 6),
+                                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                                    decoration: BoxDecoration(
+                                      color: sel ? cCy.withOpacity(0.16) : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: sel ? cCy.withOpacity(0.45) : Colors.transparent,
+                                        width: 1,
+                                      ),
+                                      boxShadow: sel ? [BoxShadow(color: cCy.withOpacity(0.22), blurRadius: 12)] : null,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        AnimatedScale(
+                                          scale: sel ? 1.15 : 1.0,
+                                          duration: const Duration(milliseconds: 260),
+                                          curve: Curves.easeOutBack,
+                                          child: Icon(sel ? it.$2 : it.$1, color: sel ? cCy : cGr, size: 22),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        AnimatedDefaultTextStyle(
+                                          duration: const Duration(milliseconds: 200),
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: sel ? FontWeight.bold : FontWeight.normal,
+                                            color: sel ? cCy : cGr,
+                                          ),
+                                          child: Text(it.$3),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }),
+                          ),
+                        ),
+                      ),
                     ),
-                  ));
+                  );
                 },
               );
             }
+          }
+
+          class SparkPainter extends CustomPainter {
+            final double val;
+            SparkPainter(this.val);
+            @override
+            void paint(Canvas canvas, Size size) {
+              final p = Paint()
+                ..color = cCy
+                ..strokeWidth = 2.4
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round;
+              final fill = Paint()
+                ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cCy.withOpacity(0.35), cCy.withOpacity(0.0)]).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+              final pts = [
+                Offset(0, size.height * 0.35),
+                Offset(size.width * 0.2, size.height * 0.55),
+                Offset(size.width * 0.38, size.height * 0.3),
+                Offset(size.width * 0.58, size.height * 0.65),
+                Offset(size.width * 0.78, size.height * 0.45),
+                Offset(size.width, size.height * 0.52),
+              ];
+              final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+              for (int i = 0; i < pts.length - 1; i++) {
+                final mid = Offset((pts[i].dx + pts[i + 1].dx) / 2, (pts[i].dy + pts[i + 1].dy) / 2);
+                path.quadraticBezierTo(pts[i].dx, pts[i].dy, mid.dx, mid.dy);
+              }
+              path.lineTo(pts.last.dx, pts.last.dy);
+              final area = Path.from(path)
+                ..lineTo(size.width, size.height)
+                ..lineTo(0, size.height)
+                ..close();
+              canvas.drawPath(area, fill);
+              canvas.drawPath(path, p);
+              canvas.drawCircle(pts.last, 4, Paint()..color = Colors.white);
+            }
+            @override
+            bool shouldRepaint(covariant CustomPainter oldDelegate) => oldDelegate is! SparkPainter || oldDelegate.val != val;
           }
 
           // ==================== 1. الأسعار ====================
@@ -1062,9 +1428,7 @@ jobs:
 
             void _goTab(BuildContext context, int i) {
               final state = context.findAncestorStateOfType<_HomeState>();
-              if (state != null) {
-                state.setState(() => state.ix = i);
-              }
+              if (state != null) state.goPage(i);
             }
 
             Widget _badge(String t, Color c) {
@@ -1285,44 +1649,6 @@ jobs:
             }
           }
 
-          class SparkPainter extends CustomPainter {
-            final double val;
-            SparkPainter(this.val);
-            @override
-            void paint(Canvas canvas, Size size) {
-              final p = Paint()
-                ..color = cCy
-                ..strokeWidth = 2.4
-                ..style = PaintingStyle.stroke
-                ..strokeCap = StrokeCap.round;
-              final fill = Paint()
-                ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cCy.withOpacity(0.35), cCy.withOpacity(0.0)]).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-              final pts = [
-                Offset(0, size.height * 0.35),
-                Offset(size.width * 0.2, size.height * 0.55),
-                Offset(size.width * 0.38, size.height * 0.3),
-                Offset(size.width * 0.58, size.height * 0.65),
-                Offset(size.width * 0.78, size.height * 0.45),
-                Offset(size.width, size.height * 0.52),
-              ];
-              final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-              for (int i = 0; i < pts.length - 1; i++) {
-                final mid = Offset((pts[i].dx + pts[i + 1].dx) / 2, (pts[i].dy + pts[i + 1].dy) / 2);
-                path.quadraticBezierTo(pts[i].dx, pts[i].dy, mid.dx, mid.dy);
-              }
-              path.lineTo(pts.last.dx, pts.last.dy);
-              final area = Path.from(path)
-                ..lineTo(size.width, size.height)
-                ..lineTo(0, size.height)
-                ..close();
-              canvas.drawPath(area, fill);
-              canvas.drawPath(path, p);
-              canvas.drawCircle(pts.last, 4, Paint()..color = Colors.white);
-            }
-            @override
-            bool shouldRepaint(covariant CustomPainter oldDelegate) => oldDelegate is! SparkPainter || oldDelegate.val != val;
-          }
-
           // ==================== 2. الأسواق ====================
           class MarketsTab extends StatefulWidget {
             const MarketsTab({super.key});
@@ -1508,8 +1834,6 @@ jobs:
                       _srow('للأونصة · USD', '\$${s.xag.toStringAsFixed(2)}'),
                     ]),
                   ),
-                  const SizedBox(height: 12),
-                  const Text('عيارا 21 و18 من نشرة الهيئة العامة للمعادن الثمينة. عيارا 22 و24 والفضة تقديرية.', style: TextStyle(fontSize: 11, color: cGr), textAlign: TextAlign.center),
                 ],
                 if (sub == 1) ...[
                   Glass(
@@ -2065,7 +2389,7 @@ jobs:
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(color: const Color(0xFF0A2E4A), borderRadius: BorderRadius.circular(10)),
-                        child: const Text('v3.2', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
+                        child: const Text('v3.3', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
                       ),
                     ]),
                   ),
@@ -2096,13 +2420,13 @@ jobs:
                   _sec('عن التطبيق'),
                   _grp([
                     _row(context, Icons.article_outlined, 'المنهجية', () => _msg(context, 'المنهجية والمصادر', 'يتم جلب أسعار العملات من open.er-api.com واحتياطياً من currency-api، والذهب والفضة من gold-api.com، والعملات الرقمية من coingecko.com، مع حساب مواقيت الصلاة فلكياً.')),
-                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.2\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
+                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.3\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
                     _row(context, Icons.privacy_tip_outlined, 'الخصوصية', () => _msg(context, 'الخصوصية', 'جميع بياناتك محفوظة محلياً على هاتفك فقط ولا تُرسل لأي خادم.')),
                     _row(context, Icons.description_outlined, 'الشروط', () => _msg(context, 'الشروط', 'الأسعار المعروضة لأغراض المعلومات فقط ولا تُعد نصيحة استثمارية.')),
                     _row(context, Icons.info_outline, 'إخلاء المسؤولية', () => _msg(context, 'إخلاء المسؤولية', 'المستخدم مسؤول عن التحقق من الأسعار الرسمية قبل أي تعامل مالي.')),
                   ]),
                   const SizedBox(height: 12),
-                  const Center(child: Text('الإصدار 3.2.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
+                  const Center(child: Text('الإصدار 3.3.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
                 ],
               );
             }

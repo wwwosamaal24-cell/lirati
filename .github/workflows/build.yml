@@ -78,7 +78,7 @@ jobs:
           name: lirati
           description: Lirati Premium Syria Prices
           publish_to: 'none'
-          version: 3.3.0+6
+          version: 3.4.0+7
           environment:
             sdk: '>=3.0.0 <4.0.0'
           dependencies:
@@ -231,8 +231,8 @@ jobs:
                           "hideOverlay" -> { hideOv(); r.success(true) }
                           "updateWidget" -> {
                               getSharedPreferences("LiratiWidget", 0).edit()
-                                  .putString("u", c.argument<String>("usd") ?: "142.38")
-                                  .putString("g", c.argument<String>("gold") ?: "14500")
+                                  .putString("u", c.argument<String>("usd") ?: "142.13")
+                                  .putString("g", c.argument<String>("gold") ?: "14509")
                                   .putString("c", c.argument<String>("city") ?: "دمشق").apply()
                               LiratiWidgetProvider.updateAll(this)
                               r.success(true)
@@ -396,8 +396,8 @@ jobs:
                   for (id in ids) {
                       val v = RemoteViews(c.packageName, R.layout.lirati_widget)
                       v.setTextViewText(R.id.w_city, "ليرتي · " + p.getString("c", "دمشق"))
-                      v.setTextViewText(R.id.w_usd, p.getString("u", "142.38"))
-                      v.setTextViewText(R.id.w_gold, "ذهب 21: " + p.getString("g", "14500"))
+                      v.setTextViewText(R.id.w_usd, p.getString("u", "142.13"))
+                      v.setTextViewText(R.id.w_gold, "ذهب 21: " + p.getString("g", "14509"))
                       m.updateAppWidget(id, v)
                   }
               }
@@ -422,9 +422,9 @@ jobs:
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="vertical" android:background="@drawable/widget_bg" android:padding="14dp">
               <TextView android:id="@+id/w_city" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ليرتي · دمشق" android:textColor="#00E5FF" android:textSize="12sp" android:textStyle="bold"/>
-              <TextView android:id="@+id/w_usd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="142.38" android:textColor="#FFFFFF" android:textSize="26sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/w_usd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="142.13" android:textColor="#FFFFFF" android:textSize="26sp" android:textStyle="bold"/>
               <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="دولار / ل.س جديدة" android:textColor="#9CB0D4" android:textSize="10sp"/>
-              <TextView android:id="@+id/w_gold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="ذهب 21: 14,500 ل.س" android:textColor="#FFB74D" android:textSize="12sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/w_gold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="ذهب 21: 14,509 ل.س" android:textColor="#FFB74D" android:textSize="12sp" android:textStyle="bold"/>
           </LinearLayout>
           EOF
           cat > lirati/android/app/src/main/res/drawable/widget_bg.xml << 'EOF'
@@ -539,11 +539,44 @@ jobs:
             runApp(const LiratiApp());
           }
 
-          Future<String> getUrl(String url) async {
+          String fmtNum(double v, {int dec = 2}) {
+            final neg = v < 0;
+            final s = v.abs().toStringAsFixed(dec);
+            final parts = s.split('.');
+            final intPart = parts[0].replaceAllMapped(
+              RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+              (m) => '${m[1]},',
+            );
+            final frac = parts.length > 1 ? '.${parts[1]}' : '';
+            return '${neg ? '-' : ''}$intPart$frac';
+          }
+
+          String fmtTrim(double v, {int dec = 2}) {
+            var s = v.toStringAsFixed(dec);
+            if (s.contains('.')) {
+              s = s.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+            }
+            return s;
+          }
+
+          double? _toDouble(dynamic v) {
+            if (v == null) return null;
+            if (v is num) return v.toDouble();
+            if (v is String) return double.tryParse(v.trim());
+            return null;
+          }
+
+          double _normalizeSyp(double raw) => raw > 1000 ? raw / 100.0 : raw;
+
+          Future<String> getUrl(String url, {Map<String, String>? headers}) async {
             final c = HttpClient()..connectionTimeout = const Duration(seconds: 10);
             try {
               final req = await c.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 10));
-              req.headers.set('User-Agent', 'LiratiApp/3.3');
+              req.headers.set('User-Agent', 'LiratiApp/3.4');
+              req.headers.set('Accept', 'application/json');
+              if (headers != null) {
+                headers.forEach((k, v) => req.headers.set(k, v));
+              }
               final res = await req.close().timeout(const Duration(seconds: 10));
               if (res.statusCode != 200) {
                 throw Exception('HTTP ${res.statusCode}');
@@ -552,6 +585,71 @@ jobs:
             } finally {
               c.close();
             }
+          }
+
+          class SyriaNewFlag extends StatelessWidget {
+            final double width;
+            final double height;
+            const SyriaNewFlag({super.key, this.width = 24, this.height = 16});
+
+            @override
+            Widget build(BuildContext context) {
+              return Container(
+                width: width,
+                height: height,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: Colors.white.withOpacity(0.28), width: 0.6),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(2.4),
+                  child: const CustomPaint(painter: _SyriaFlagPainter()),
+                ),
+              );
+            }
+          }
+
+          class _SyriaFlagPainter extends CustomPainter {
+            const _SyriaFlagPainter();
+
+            void _drawStar(Canvas canvas, Offset center, double outerR, Paint paint) {
+              final innerR = outerR * 0.382;
+              final path = Path();
+              for (int i = 0; i < 10; i++) {
+                final r = i.isEven ? outerR : innerR;
+                final angle = -math.pi / 2 + i * math.pi / 5;
+                final x = center.dx + r * math.cos(angle);
+                final y = center.dy + r * math.sin(angle);
+                if (i == 0) {
+                  path.moveTo(x, y);
+                } else {
+                  path.lineTo(x, y);
+                }
+              }
+              path.close();
+              canvas.drawPath(path, paint);
+            }
+
+            @override
+            void paint(Canvas canvas, Size size) {
+              final w = size.width;
+              final h = size.height;
+              final stripeH = h / 3.0;
+
+              canvas.drawRect(Rect.fromLTWH(0, 0, w, stripeH), Paint()..color = const Color(0xFF007A3D));
+              canvas.drawRect(Rect.fromLTWH(0, stripeH, w, stripeH), Paint()..color = Colors.white);
+              canvas.drawRect(Rect.fromLTWH(0, stripeH * 2, w, stripeH), Paint()..color = const Color(0xFF111111));
+
+              final starPaint = Paint()..color = const Color(0xFFCE1126);
+              final starR = h * 0.115;
+              final cy = h / 2.0;
+              _drawStar(canvas, Offset(w * 0.25, cy), starR, starPaint);
+              _drawStar(canvas, Offset(w * 0.50, cy), starR, starPaint);
+              _drawStar(canvas, Offset(w * 0.75, cy), starR, starPaint);
+            }
+
+            @override
+            bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
           }
 
           double _d2r(double d) => d * math.pi / 180.0;
@@ -623,6 +721,7 @@ jobs:
           class St extends ChangeNotifier {
             bool loading = true;
             bool online = false;
+            bool sypNowSynced = false;
             bool _busy = false;
             bool manual = false;
             bool alertOn = false;
@@ -634,8 +733,18 @@ jobs:
             bool aM = true;
             bool aI = true;
             int adhanMode = 2;
-            double off = 130.0;
-            double base = 142.38;
+
+            // Default rates aligned with SYPNow reference screenshot
+            double off = 138.0;
+            double base = 142.13;
+            double? sypNowBuy = 141.75;
+            double? sypNowSell = 142.50;
+            double dayChangePct = -0.18;
+            double? prevBase = 142.39;
+            String sypNowKey = const String.fromEnvironment('SYPNOW_API_KEY');
+            String rateSource = 'مرجعي';
+            List<double> history = [142.40, 142.40, 142.40, 141.78, 142.02, 142.00, 142.08, 142.18, 142.20, 142.20, 142.13];
+
             double xau = 2650.0;
             double xag = 31.2;
             double btc = 96420.0;
@@ -665,6 +774,18 @@ jobs:
             double get spread => (kCities[ci]['sp'] as num).toDouble();
             String get city => kCities[ci]['n'] as String;
             double get mkt => double.parse((base + spread).toStringAsFixed(2));
+            double get buyPrice {
+              if (sypNowBuy != null && sypNowBuy! > 0 && !manual) {
+                return double.parse((sypNowBuy! + spread).toStringAsFixed(2));
+              }
+              return double.parse((mkt - 0.38).toStringAsFixed(2));
+            }
+            double get sellPrice {
+              if (sypNowSell != null && sypNowSell! > 0 && !manual) {
+                return double.parse((sypNowSell! + spread).toStringAsFixed(2));
+              }
+              return double.parse((mkt + 0.37).toStringAsFixed(2));
+            }
 
             String get lastUpdateStr {
               if (lastUpdated == null) return 'الآن';
@@ -672,6 +793,15 @@ jobs:
               if (d.inSeconds < 60) return 'منذ ${d.inSeconds} ثانية';
               if (d.inMinutes < 60) return 'منذ ${d.inMinutes} دقيقة';
               return 'منذ ${d.inHours} ساعة';
+            }
+
+            void _pushHistory(double v) {
+              if (history.isEmpty || (history.last - v).abs() > 0.001) {
+                history.add(double.parse(v.toStringAsFixed(2)));
+                if (history.length > 20) {
+                  history.removeAt(0);
+                }
+              }
             }
 
             Future<void> init() async {
@@ -688,13 +818,30 @@ jobs:
                 final js = await native.invokeMethod('getSaved') as String?;
                 if (js != null && js.isNotEmpty && js != '{}') {
                   final m = jsonDecode(js) as Map<String, dynamic>;
-                  base = (m['base'] ?? 142.38).toDouble();
-                  off = (m['off'] ?? 130.0).toDouble();
+                  base = (_toDouble(m['base']) ?? 142.13);
+                  off = (_toDouble(m['off']) ?? 138.0);
+                  sypNowBuy = _toDouble(m['sypNowBuy']) ?? 141.75;
+                  sypNowSell = _toDouble(m['sypNowSell']) ?? 142.50;
+                  dayChangePct = _toDouble(m['dayChangePct']) ?? -0.18;
+                  prevBase = _toDouble(m['prevBase']) ?? 142.39;
+                  final savedKey = m['sypNowKey'] as String?;
+                  if (savedKey != null && savedKey.trim().isNotEmpty) {
+                    sypNowKey = savedKey.trim();
+                  }
+                  if (m['history'] is List) {
+                    final parsed = (m['history'] as List)
+                        .map(_toDouble)
+                        .whereType<double>()
+                        .toList();
+                    if (parsed.length >= 2) {
+                      history = parsed;
+                    }
+                  }
                   manual = m['manual'] ?? false;
                   ci = m['ci'] ?? 0;
-                  lat = (m['lat'] ?? 33.5138).toDouble();
-                  lon = (m['lon'] ?? 36.2765).toDouble();
-                  alertRate = (m['alertRate'] ?? 145.0).toDouble();
+                  lat = (_toDouble(m['lat']) ?? 33.5138);
+                  lon = (_toDouble(m['lon']) ?? 36.2765);
+                  alertRate = (_toDouble(m['alertRate']) ?? 145.0);
                   alertOn = m['alertOn'] ?? false;
                   overlay = m['overlay'] ?? false;
                   adhanOn = m['adhanOn'] ?? true;
@@ -747,6 +894,12 @@ jobs:
               final m = {
                 'base': base,
                 'off': off,
+                'sypNowBuy': sypNowBuy,
+                'sypNowSell': sypNowSell,
+                'dayChangePct': dayChangePct,
+                'prevBase': prevBase,
+                'sypNowKey': sypNowKey,
+                'history': history,
                 'manual': manual,
                 'ci': ci,
                 'lat': lat,
@@ -834,6 +987,82 @@ jobs:
               }
             }
 
+            Future<bool> _fetchSypNow() async {
+              final key = sypNowKey.trim();
+              if (key.isEmpty) return false;
+              final headers = {'X-API-Key': key};
+              try {
+                final rawMkt = await getUrl(
+                  'https://sypnow.com/api/v1/rates/latest?pair=USD_SYP&type=market',
+                  headers: headers,
+                );
+                final decoded = jsonDecode(rawMkt);
+                dynamic row;
+                if (decoded is Map && decoded['data'] is List && (decoded['data'] as List).isNotEmpty) {
+                  row = (decoded['data'] as List).first;
+                } else if (decoded is Map && decoded['data'] is Map) {
+                  row = decoded['data'];
+                }
+                if (row is Map) {
+                  final rawBuy = _toDouble(row['buy']);
+                  final rawSell = _toDouble(row['sell']);
+                  final rawMid = _toDouble(row['mid']) ?? _toDouble(row['rate']);
+                  double? newMid;
+                  if (rawMid != null && rawMid > 0) {
+                    newMid = _normalizeSyp(rawMid);
+                  } else if (rawBuy != null && rawSell != null && rawBuy > 0 && rawSell > 0) {
+                    newMid = (_normalizeSyp(rawBuy) + _normalizeSyp(rawSell)) / 2.0;
+                  } else if (rawSell != null && rawSell > 0) {
+                    newMid = _normalizeSyp(rawSell);
+                  }
+
+                  if (newMid != null && newMid > 0) {
+                    final oldBase = base;
+                    final buyNorm = (rawBuy != null && rawBuy > 0) ? _normalizeSyp(rawBuy) : (newMid - 0.38);
+                    final sellNorm = (rawSell != null && rawSell > 0) ? _normalizeSyp(rawSell) : (newMid + 0.37);
+                    final chg = _toDouble(row['changePercent']) ?? _toDouble(row['change_pct']);
+                    if (!manual) {
+                      if ((oldBase - newMid).abs() > 0.005) {
+                        prevBase = oldBase;
+                        dayChangePct = chg ?? ((newMid - oldBase) / oldBase) * 100.0;
+                      } else if (chg != null) {
+                        dayChangePct = chg;
+                      }
+                      base = double.parse(newMid.toStringAsFixed(2));
+                      sypNowBuy = double.parse(buyNorm.toStringAsFixed(2));
+                      sypNowSell = double.parse(sellNorm.toStringAsFixed(2));
+                      _pushHistory(base);
+                    }
+                    rateSource = 'SYPNow مباشر';
+                    sypNowSynced = true;
+
+                    try {
+                      final rawOff = await getUrl(
+                        'https://sypnow.com/api/v1/rates/latest?pair=USD_SYP&type=official',
+                        headers: headers,
+                      );
+                      final decOff = jsonDecode(rawOff);
+                      dynamic oRow;
+                      if (decOff is Map && decOff['data'] is List && (decOff['data'] as List).isNotEmpty) {
+                        oRow = (decOff['data'] as List).first;
+                      } else if (decOff is Map && decOff['data'] is Map) {
+                        oRow = decOff['data'];
+                      }
+                      if (oRow is Map) {
+                        final ov = _toDouble(oRow['mid']) ?? _toDouble(oRow['sell']) ?? _toDouble(oRow['rate']);
+                        if (ov != null && ov > 0) {
+                          off = double.parse(_normalizeSyp(ov).toStringAsFixed(2));
+                        }
+                      }
+                    } catch (_) {}
+                    return true;
+                  }
+                }
+              } catch (_) {}
+              sypNowSynced = false;
+              return false;
+            }
+
             Future<void> refresh() => _doRefresh(false);
 
             Future<void> _doRefresh(bool fromReconnect) async {
@@ -845,6 +1074,7 @@ jobs:
               }
 
               final wasOnline = online;
+              final sypOk = await _fetchSypNow();
               bool currOk = false;
 
               try {
@@ -871,16 +1101,35 @@ jobs:
                 }
               }
 
-              if (currOk) {
+              if (sypOk || currOk) {
                 online = true;
                 _retryCount = 0;
                 _retryTimer?.cancel();
-                final raw = rates['SYP'] ?? 13000.0;
-                off = raw > 1000 ? raw / 100.0 : raw;
-                if (!manual) {
-                  base = double.parse((off * 1.0952).toStringAsFixed(2));
-                }
                 rates['USD'] = 1.0;
+
+                if (!sypOk && currOk) {
+                  rateSource = 'تحديث تلقائي';
+                  final rawSyp = rates['SYP'];
+                  if (rawSyp != null && rawSyp > 0) {
+                    final normOff = _normalizeSyp(rawSyp);
+                    // Keep SYPNow spread ratio (+2.99%) synchronized when API key is not configured
+                    if (normOff > 132.0) {
+                      off = double.parse(normOff.toStringAsFixed(2));
+                      if (!manual) {
+                        final computed = double.parse((off * 1.0299275).toStringAsFixed(2));
+                        if ((computed - base).abs() > 0.005) {
+                          prevBase = base;
+                          dayChangePct = ((computed - base) / base) * 100.0;
+                          base = computed;
+                          sypNowBuy = double.parse((base - 0.38).toStringAsFixed(2));
+                          sypNowSell = double.parse((base + 0.37).toStringAsFixed(2));
+                          _pushHistory(base);
+                        }
+                      }
+                    }
+                  }
+                }
+
                 lastUpdated = DateTime.now();
                 if (!wasOnline || fromReconnect) {
                   _notifyConnected();
@@ -894,7 +1143,7 @@ jobs:
                 }
               }
 
-              if (currOk) {
+              if (sypOk || currOk) {
                 try {
                   final r1 = await getUrl('https://api.gold-api.com/price/XAU');
                   xau = ((jsonDecode(r1) as Map)['price'] as num).toDouble();
@@ -1164,12 +1413,12 @@ jobs:
               return ClipRRect(
                 borderRadius: BorderRadius.circular(r),
                 child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                   child: Container(
                     padding: p,
                     decoration: BoxDecoration(
                       color: st.themeIdx == 1 ? Colors.white.withOpacity(0.88) : const Color(0xCC0D1836),
-                      gradient: st.themeIdx == 1 ? null : LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.withOpacity(0.10), Colors.white.withOpacity(0.02)]),
+                      gradient: st.themeIdx == 1 ? null : LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.withOpacity(0.11), Colors.white.withOpacity(0.02)]),
                       borderRadius: BorderRadius.circular(r),
                       border: Border.all(color: bc ?? (st.themeIdx == 1 ? Colors.black12 : Colors.white.withOpacity(0.16)), width: 1.1),
                     ),
@@ -1203,31 +1452,233 @@ jobs:
             }
           }
 
-          class DropletPainter extends CustomPainter {
-            final double scale;
-            DropletPainter(this.scale);
+          // ==================== iOS Liquid-Glass Water-Droplet Nav Bar ====================
+          class _LiquidNavBar extends StatelessWidget {
+            final PageController controller;
+            final int currentIndex;
+            final List<(IconData, IconData, String)> items;
+            final ValueChanged<int> onTap;
+
+            const _LiquidNavBar({
+              required this.controller,
+              required this.currentIndex,
+              required this.items,
+              required this.onTap,
+            });
+
             @override
-            void paint(Canvas canvas, Size size) {
-              final center = Offset(size.width / 2, size.height / 2);
-              final r = 24.0 * scale;
-              for (int i = 2; i >= 1; i--) {
-                final rr = r * (1 + i * 0.28);
-                canvas.drawCircle(center, rr, Paint()..color = cCy.withOpacity(0.07 / i)..style = PaintingStyle.fill);
-                canvas.drawCircle(center, rr, Paint()..color = cCy.withOpacity(0.35 / i)..style = PaintingStyle.stroke..strokeWidth = 1.2);
-              }
-              final rect = Rect.fromCircle(center: center, radius: r);
-              final paint = Paint()
-                ..shader = RadialGradient(
-                  center: const Alignment(-0.35, -0.35),
-                  colors: [Colors.white.withOpacity(0.95), const Color(0x8800E5FF), const Color(0xCC0066AA), const Color(0x2200E5FF)],
-                  stops: const [0.0, 0.35, 0.8, 1.0],
-                ).createShader(rect);
-              canvas.drawCircle(center, r, paint);
-              canvas.drawCircle(Offset(center.dx - r * 0.35, center.dy - r * 0.35), r * 0.22, Paint()..color = Colors.white.withOpacity(0.75));
-              canvas.drawCircle(center, r, Paint()..color = Colors.white.withOpacity(0.5)..style = PaintingStyle.stroke..strokeWidth = 1.4);
+            Widget build(BuildContext context) {
+              final isLight = st.themeIdx == 1;
+              const double barHeight = 68.0;
+
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(34),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    child: Container(
+                      height: barHeight,
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(34),
+                        color: isLight ? Colors.white.withOpacity(0.76) : const Color(0xB80A1634),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: isLight
+                              ? [Colors.white.withOpacity(0.92), Colors.white.withOpacity(0.68)]
+                              : [Colors.white.withOpacity(0.14), const Color(0x99060E24)],
+                        ),
+                        border: Border.all(
+                          color: isLight ? Colors.black12 : Colors.white.withOpacity(0.22),
+                          width: 1.15,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(isLight ? 0.12 : 0.42),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final totalW = constraints.maxWidth;
+                          final innerH = constraints.maxHeight;
+                          final slotW = totalW / items.length;
+
+                          return AnimatedBuilder(
+                            animation: controller,
+                            builder: (context, _) {
+                              double page = currentIndex.toDouble();
+                              if (controller.hasClients && controller.position.haveDimensions) {
+                                page = controller.page ?? currentIndex.toDouble();
+                              }
+                              page = page.clamp(0.0, (items.length - 1).toDouble());
+
+                              final frac = (page - page.floor()).abs();
+                              final stretch = math.sin(frac * math.pi);
+
+                              // RTL layout: tab 0 is rightmost, tab 4 is leftmost
+                              final centerX = totalW - (page + 0.5) * slotW;
+                              final dropW = (slotW * (0.94 + 0.36 * stretch)).clamp(slotW * 0.90, totalW);
+                              final dropH = innerH * (0.98 - 0.14 * stretch);
+                              final leftPos = (centerX - dropW / 2.0).clamp(0.0, math.max(0.0, totalW - dropW));
+                              final topPos = (innerH - dropH) / 2.0;
+
+                              return Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    // Soft trailing shimmer droplet while gliding
+                                    if (stretch > 0.15)
+                                      Positioned(
+                                        left: (centerX - (slotW * 0.55) / 2.0).clamp(0.0, math.max(0.0, totalW - slotW * 0.55)),
+                                        top: (innerH - dropH * 0.72) / 2.0,
+                                        child: Container(
+                                          width: slotW * 0.55,
+                                          height: dropH * 0.72,
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(30),
+                                            gradient: RadialGradient(
+                                              colors: [
+                                                cCy.withOpacity(0.24 * stretch),
+                                                cCy.withOpacity(0.0),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+
+                                    // Main liquid-glass water droplet pill
+                                    Positioned(
+                                      left: leftPos,
+                                      top: topPos,
+                                      child: Container(
+                                        width: dropW,
+                                        height: dropH,
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(30),
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topLeft,
+                                            end: Alignment.bottomRight,
+                                            colors: isLight
+                                                ? [
+                                                    const Color(0xCC00C8FF),
+                                                    const Color(0x5500E5FF),
+                                                    Colors.white.withOpacity(0.75),
+                                                  ]
+                                                : [
+                                                    Colors.white.withOpacity(0.24 + 0.08 * stretch),
+                                                    cCy.withOpacity(0.20 + 0.10 * stretch),
+                                                    const Color(0x330066AA),
+                                                  ],
+                                          ),
+                                          border: Border.all(
+                                            color: isLight
+                                                ? Colors.white.withOpacity(0.85)
+                                                : Colors.white.withOpacity(0.42 + 0.22 * stretch),
+                                            width: 1.15,
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: cCy.withOpacity(isLight ? 0.28 : (0.28 + 0.18 * stretch)),
+                                              blurRadius: 16 + 8 * stretch,
+                                              spreadRadius: 0.5,
+                                            ),
+                                            BoxShadow(
+                                              color: Colors.white.withOpacity(isLight ? 0.45 : 0.08),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, -1),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Align(
+                                          alignment: Alignment.topCenter,
+                                          child: Container(
+                                            margin: const EdgeInsets.only(top: 3, left: 10, right: 10),
+                                            height: dropH * 0.30,
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(20),
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: [
+                                                  Colors.white.withOpacity(isLight ? 0.65 : 0.34),
+                                                  Colors.white.withOpacity(0.0),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+
+                                    // RTL tab icons positioned over the droplet
+                                    Positioned.fill(
+                                      child: Directionality(
+                                        textDirection: TextDirection.rtl,
+                                        child: Row(
+                                          children: List.generate(items.length, (i) {
+                                            final proximity = (1.0 - (page - i).abs()).clamp(0.0, 1.0);
+                                            final item = items[i];
+                                            final activeColor = isLight ? const Color(0xFF005B8F) : cCy;
+                                            final inactiveColor = isLight ? Colors.black54 : cGr;
+                                            final color = Color.lerp(inactiveColor, activeColor, proximity)!;
+                                            final iconScale = 1.0 + 0.14 * proximity;
+                                            final isActive = proximity > 0.5;
+
+                                            return Expanded(
+                                              child: GestureDetector(
+                                                behavior: HitTestBehavior.opaque,
+                                                onTap: () => onTap(i),
+                                                child: Column(
+                                                  mainAxisAlignment: MainAxisAlignment.center,
+                                                  children: [
+                                                    Transform.scale(
+                                                      scale: iconScale,
+                                                      child: Transform.translate(
+                                                        offset: Offset(0, -1.5 * proximity),
+                                                        child: Icon(
+                                                          isActive ? item.$2 : item.$1,
+                                                          color: color,
+                                                          size: 22,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      item.$3,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
+                                                        color: color,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          }),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              );
             }
-            @override
-            bool shouldRepaint(covariant DropletPainter old) => old.scale != scale;
           }
 
           class LiratiApp extends StatelessWidget {
@@ -1255,10 +1706,6 @@ jobs:
             int ix = 0;
             late PageController _pc;
             Timer? _tm;
-            Offset? _pDown;
-            Offset _pCur = Offset.zero;
-            double _dropScale = 0;
-            bool _horiz = false;
 
             @override
             void initState() {
@@ -1288,36 +1735,14 @@ jobs:
 
             void goPage(int i) {
               if (i == ix) return;
-              _pc.animateToPage(i, duration: const Duration(milliseconds: 520), curve: Curves.easeOutCubic).then((_) {
-                if (mounted) setState(() => ix = i);
-              });
+              final distance = (i - ix).abs();
+              final ms = (360 + distance * 70).clamp(380, 620);
               setState(() => ix = i);
-            }
-
-            void _releaseDrop() {
-              _pDown = null;
-              if (_horiz) {
-                setState(() {
-                  _horiz = false;
-                  _dropScale = 0;
-                });
-              }
-            }
-
-            void _tapPulse(Offset pos) {
-              setState(() {
-                _pCur = pos;
-                _horiz = true;
-                _dropScale = 1.1;
-              });
-              Future.delayed(const Duration(milliseconds: 240), () {
-                if (mounted) {
-                  setState(() {
-                    _horiz = false;
-                    _dropScale = 0;
-                  });
-                }
-              });
+              _pc.animateToPage(
+                i,
+                duration: Duration(milliseconds: ms),
+                curve: Curves.easeOutCubic,
+              );
             }
 
             @override
@@ -1332,166 +1757,54 @@ jobs:
                     const WalletTab(),
                     const MoreTab(),
                   ];
-                  final navItems = [
+                  final navItems = <(IconData, IconData, String)>[
                     (Icons.payments_outlined, Icons.payments, T('prices')),
                     (Icons.trending_up, Icons.trending_up, T('markets')),
                     (Icons.swap_horiz, Icons.swap_horiz, T('convert')),
                     (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, T('wallet')),
                     (Icons.grid_view_outlined, Icons.grid_view, T('more')),
                   ];
-                  final size = MediaQuery.of(context).size;
 
                   return Bg(
                     Scaffold(
                       backgroundColor: Colors.transparent,
                       extendBody: true,
                       body: SafeArea(
-                        child: Stack(
-                          children: [
-                            Listener(
-                              onPointerDown: (e) {
-                                _pDown = e.position;
-                                _pCur = e.position;
-                                _horiz = false;
+                        child: PageView.builder(
+                          controller: _pc,
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: 5,
+                          onPageChanged: (i) {
+                            if (ix != i) {
+                              setState(() => ix = i);
+                            }
+                          },
+                          itemBuilder: (ctx, i) {
+                            return AnimatedBuilder(
+                              animation: _pc,
+                              builder: (_, child) {
+                                final page = _pc.hasClients && _pc.position.haveDimensions
+                                    ? (_pc.page ?? i.toDouble())
+                                    : i.toDouble();
+                                final diff = i - page;
+                                final abs = diff.abs().clamp(0.0, 1.0);
+                                final scale = 1.0 - abs * 0.06;
+                                final opacity = (1.0 - abs * 0.25).clamp(0.75, 1.0);
+                                return Transform.scale(
+                                  scale: scale,
+                                  child: Opacity(opacity: opacity, child: child),
+                                );
                               },
-                              onPointerMove: (e) {
-                                if (_pDown == null) return;
-                                final d = e.position - _pDown!;
-                                if (!_horiz && d.dx.abs() > d.dy.abs() && d.dx.abs() > 6) {
-                                  _horiz = true;
-                                }
-                                if (_horiz) {
-                                  setState(() {
-                                    _pCur = e.position;
-                                    _dropScale = (1.0 + d.dx.abs() / 260).clamp(0.7, 1.9);
-                                  });
-                                }
-                              },
-                              onPointerUp: (_) => _releaseDrop(),
-                              onPointerCancel: (_) => _releaseDrop(),
-                              child: PageView.builder(
-                                controller: _pc,
-                                physics: const BouncingScrollPhysics(),
-                                itemCount: 5,
-                                onPageChanged: (i) => setState(() => ix = i),
-                                itemBuilder: (ctx, i) {
-                                  return AnimatedBuilder(
-                                    animation: _pc,
-                                    builder: (_, child) {
-                                      double page = _pc.hasClients && _pc.position.haveDimensions
-                                          ? (_pc.page ?? i.toDouble())
-                                          : i.toDouble();
-                                      double diff = i - page;
-                                      double abs = diff.abs().clamp(0.0, 1.0);
-                                      double scale = 1.0 - abs * 0.16;
-                                      double radius = abs * 30;
-                                      double opacity = (1.0 - abs * 0.35).clamp(0.6, 1.0);
-                                      return Transform(
-                                        alignment: Alignment.center,
-                                        transform: Matrix4.identity()
-                                          ..setEntry(3, 2, 0.0012)
-                                          ..translate(0.0, abs * 18.0, 0.0)
-                                          ..scale(scale, scale, 1.0)
-                                          ..rotateZ(diff * 0.015),
-                                        child: Opacity(
-                                          opacity: opacity,
-                                          child: ClipRRect(
-                                            borderRadius: BorderRadius.circular(radius),
-                                            child: Container(
-                                              decoration: BoxDecoration(
-                                                borderRadius: BorderRadius.circular(radius),
-                                                border: abs > 0.01
-                                                    ? Border.all(color: cCy.withOpacity(0.25 * abs), width: 1.2)
-                                                    : null,
-                                                boxShadow: abs > 0.01
-                                                    ? [BoxShadow(color: cCy.withOpacity(0.12 * abs), blurRadius: 24, spreadRadius: 2)]
-                                                    : null,
-                                              ),
-                                              child: child,
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                    child: pages[i],
-                                  );
-                                },
-                              ),
-                            ),
-                            if (_horiz)
-                              Positioned(
-                                left: _pCur.dx - 48,
-                                top: _pCur.dy - 48,
-                                child: IgnorePointer(
-                                  child: CustomPaint(
-                                    size: const Size(96, 96),
-                                    painter: DropletPainter(_dropScale),
-                                  ),
-                                ),
-                              ),
-                          ],
+                              child: pages[i],
+                            );
+                          },
                         ),
                       ),
-                      bottomNavigationBar: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                        child: Glass(
-                          r: 28,
-                          p: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                          c: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
-                            children: List.generate(5, (i) {
-                              final sel = ix == i;
-                              final it = navItems[i];
-                              return Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    if (ix != i) {
-                                      _tapPulse(Offset(size.width * (1 - (i + 0.5) / 5), size.height - 44));
-                                      goPage(i);
-                                    }
-                                  },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 280),
-                                    curve: Curves.easeOutBack,
-                                    padding: const EdgeInsets.symmetric(vertical: 6),
-                                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                                    decoration: BoxDecoration(
-                                      color: sel ? cCy.withOpacity(0.16) : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                        color: sel ? cCy.withOpacity(0.45) : Colors.transparent,
-                                        width: 1,
-                                      ),
-                                      boxShadow: sel ? [BoxShadow(color: cCy.withOpacity(0.22), blurRadius: 12)] : null,
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        AnimatedScale(
-                                          scale: sel ? 1.15 : 1.0,
-                                          duration: const Duration(milliseconds: 260),
-                                          curve: Curves.easeOutBack,
-                                          child: Icon(sel ? it.$2 : it.$1, color: sel ? cCy : cGr, size: 22),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        AnimatedDefaultTextStyle(
-                                          duration: const Duration(milliseconds: 200),
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: sel ? FontWeight.bold : FontWeight.normal,
-                                            color: sel ? cCy : cGr,
-                                          ),
-                                          child: Text(it.$3),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }),
-                          ),
-                        ),
+                      bottomNavigationBar: _LiquidNavBar(
+                        controller: _pc,
+                        currentIndex: ix,
+                        items: navItems,
+                        onTap: goPage,
                       ),
                     ),
                   );
@@ -1501,41 +1814,58 @@ jobs:
           }
 
           class SparkPainter extends CustomPainter {
-            final double val;
-            SparkPainter(this.val);
+            final List<double> values;
+            SparkPainter(this.values);
+
+            double get lastVal => values.isEmpty ? 0 : values.last;
+
             @override
             void paint(Canvas canvas, Size size) {
-              final p = Paint()
-                ..color = cCy
-                ..strokeWidth = 2.4
-                ..style = PaintingStyle.stroke
-                ..strokeCap = StrokeCap.round;
-              final fill = Paint()
-                ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cCy.withOpacity(0.35), cCy.withOpacity(0.0)]).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-              final pts = [
-                Offset(0, size.height * 0.35),
-                Offset(size.width * 0.2, size.height * 0.55),
-                Offset(size.width * 0.38, size.height * 0.3),
-                Offset(size.width * 0.58, size.height * 0.65),
-                Offset(size.width * 0.78, size.height * 0.45),
-                Offset(size.width, size.height * 0.52),
-              ];
-              final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-              for (int i = 0; i < pts.length - 1; i++) {
-                final mid = Offset((pts[i].dx + pts[i + 1].dx) / 2, (pts[i].dy + pts[i + 1].dy) / 2);
-                path.quadraticBezierTo(pts[i].dx, pts[i].dy, mid.dx, mid.dy);
+              if (values.length < 2) return;
+              final minV = values.reduce(math.min);
+              final maxV = values.reduce(math.max);
+              final range = maxV - minV;
+
+              final pts = <Offset>[];
+              for (int i = 0; i < values.length; i++) {
+                final x = size.width * (i / (values.length - 1));
+                final norm = range < 0.001 ? 0.5 : (values[i] - minV) / range;
+                final y = size.height * (0.82 - norm * 0.64);
+                pts.add(Offset(x, y));
               }
-              path.lineTo(pts.last.dx, pts.last.dy);
+
+              final stroke = Paint()
+                ..color = cCy
+                ..strokeWidth = 2.6
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round
+                ..strokeJoin = StrokeJoin.round;
+
+              final fill = Paint()
+                ..shader = LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [cCy.withOpacity(0.38), cCy.withOpacity(0.02)],
+                ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+
+              final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+              for (int i = 1; i < pts.length; i++) {
+                path.lineTo(pts[i].dx, pts[i].dy);
+              }
               final area = Path.from(path)
                 ..lineTo(size.width, size.height)
                 ..lineTo(0, size.height)
                 ..close();
+
               canvas.drawPath(area, fill);
-              canvas.drawPath(path, p);
-              canvas.drawCircle(pts.last, 4, Paint()..color = Colors.white);
+              canvas.drawPath(path, stroke);
+              canvas.drawCircle(pts.last, 5.5, Paint()..color = cCy.withOpacity(0.35));
+              canvas.drawCircle(pts.last, 3.2, Paint()..color = cCy);
             }
+
             @override
-            bool shouldRepaint(covariant CustomPainter oldDelegate) => oldDelegate is! SparkPainter || oldDelegate.val != val;
+            bool shouldRepaint(covariant SparkPainter old) =>
+                old.values.length != values.length || old.lastVal != lastVal;
           }
 
           // ==================== 1. الأسعار ====================
@@ -1549,20 +1879,27 @@ jobs:
 
             Widget _badge(String t, Color c) {
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: c.withOpacity(0.18), borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: c.withOpacity(0.18), borderRadius: BorderRadius.circular(14)),
                 child: Text(t, style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.bold)),
               );
             }
 
             Widget _box(String l, String v) {
               return Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: st.themeIdx == 1 ? Colors.black12 : const Color(0xFF102A66), borderRadius: BorderRadius.circular(12)),
-                child: Column(children: [
-                  Text(l, style: const TextStyle(fontSize: 11, color: cGr)),
-                  Text(v, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                ]),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: st.themeIdx == 1 ? Colors.black12 : const Color(0x88102A66),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white.withOpacity(0.1)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(l, style: const TextStyle(fontSize: 12, color: cGr)),
+                    Text(v, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  ],
+                ),
               );
             }
 
@@ -1570,9 +1907,9 @@ jobs:
               return GestureDetector(
                 onTap: f,
                 child: Column(children: [
-                  Glass(p: const EdgeInsets.all(11), r: 14, c: Icon(i, color: cCy, size: 22)),
-                  const SizedBox(height: 4),
-                  Text(t, style: const TextStyle(fontSize: 11, color: cGr)),
+                  Glass(p: const EdgeInsets.all(12), r: 16, c: Icon(i, color: cCy, size: 22)),
+                  const SizedBox(height: 5),
+                  Text(t, style: const TextStyle(fontSize: 11, color: cGr, fontWeight: FontWeight.w600)),
                 ]),
               );
             }
@@ -1593,12 +1930,14 @@ jobs:
             Widget build(BuildContext context) {
               final s = st;
               final diffPct = ((s.mkt - s.off) / s.off) * 100;
+              final chgUp = s.dayChangePct >= 0;
               final nextT = s.nextTime;
               final df = nextT.difference(DateTime.now());
               final hh = df.inHours.clamp(0, 99);
               final mm = (df.inMinutes % 60).clamp(0, 59).toString().padLeft(2, '0');
               final ss = (df.inSeconds % 60).clamp(0, 59).toString().padLeft(2, '0');
               final totalVotes = s.votes.values.fold<int>(0, (a, b) => a + b);
+
               final currWidgets = <Widget>[];
               for (final m in kCurr) {
                 final code = m['c'] as String;
@@ -1625,7 +1964,7 @@ jobs:
                 onRefresh: s.refresh,
                 color: cCy,
                 backgroundColor: bgD,
-                child: ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 110), children: [
+                child: ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 112), children: [
                   Row(children: [
                     Container(
                       width: 36,
@@ -1640,12 +1979,15 @@ jobs:
                       onTap: s.refresh,
                       child: Glass(
                         p: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        r: 10,
+                        r: 12,
                         bc: (s.online ? cGe : cRe).withOpacity(0.5),
                         c: Row(children: [
-                          Icon(Icons.circle, color: s.online ? cGe : cRe, size: 9),
+                          Icon(Icons.circle, color: s.online ? cGe : cRe, size: 8),
                           const SizedBox(width: 4),
-                          Text(s.online ? 'متصل' : 'غير متصل', style: TextStyle(fontSize: 11, color: s.online ? cGe : cRe, fontWeight: FontWeight.bold)),
+                          Text(
+                            s.online ? (s.sypNowSynced ? 'SYPNow' : 'حديث') : 'غير متصل',
+                            style: TextStyle(fontSize: 11, color: s.online ? cGe : cRe, fontWeight: FontWeight.bold),
+                          ),
                         ]),
                       ),
                     ),
@@ -1655,37 +1997,76 @@ jobs:
                   ]),
                   const SizedBox(height: 10),
                   Glass(
-                    bc: cCy.withOpacity(0.4),
+                    bc: cCy.withOpacity(0.35),
                     p: const EdgeInsets.all(16),
+                    r: 26,
                     c: Column(children: [
-                      const Text('🇸🇾 SYP  ←  USD 🇺🇸', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      const SizedBox(height: 6),
-                      Text(s.mkt.toStringAsFixed(2), style: TextStyle(fontSize: 46, fontWeight: FontWeight.w900, color: s.themeIdx == 1 ? Colors.black87 : Colors.white)),
-                      Text('= ${(s.mkt * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 13)),
-                      const SizedBox(height: 6),
-                      Text(s.online ? 'تحديث تلقائي · ${s.lastUpdateStr}' : 'وضع محلي · آخر سعر محفوظ', style: TextStyle(fontSize: 11, color: s.online ? cGe : cGo)),
-                      const SizedBox(height: 8),
+                      const Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text('🇺🇸', style: TextStyle(fontSize: 17)),
+                            SizedBox(width: 7),
+                            Text('USD  →  SYP', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            SizedBox(width: 7),
+                            SyriaNewFlag(width: 26, height: 17),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        s.mkt.toStringAsFixed(2),
+                        style: TextStyle(
+                          fontSize: 52,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.0,
+                          color: s.themeIdx == 1 ? Colors.black87 : Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text('= ${fmtNum(s.mkt * 100, dec: 0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 14)),
+                      const SizedBox(height: 10),
                       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        _badge('▼ 0.09% اليوم', cRe),
+                        _badge('${chgUp ? '▲' : '▼'} ${s.dayChangePct.abs().toStringAsFixed(2)}% اليوم', chgUp ? cGe : cRe),
                         const SizedBox(width: 8),
                         _badge('▼ 7 أيام', cRe),
                       ]),
-                      const SizedBox(height: 8),
-                      SizedBox(height: 46, width: double.infinity, child: CustomPaint(painter: SparkPainter(s.mkt))),
                       const SizedBox(height: 10),
+                      SizedBox(height: 62, width: double.infinity, child: CustomPaint(painter: SparkPainter(s.history))),
+                      const SizedBox(height: 12),
                       Row(children: [
-                        Expanded(child: _box('شراء', (s.mkt - 0.38).toStringAsFixed(2))),
-                        const SizedBox(width: 8),
-                        Expanded(child: _box('مبيع', (s.mkt + 0.37).toStringAsFixed(2))),
+                        Expanded(child: _box('شراء', fmtTrim(s.buyPrice))),
+                        const SizedBox(width: 10),
+                        Expanded(child: _box('مبيع', fmtTrim(s.sellPrice))),
                       ]),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: st.themeIdx == 1 ? Colors.black12 : const Color(0x660B224D),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white.withOpacity(0.1)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('السعر الرسمي ${fmtTrim(s.off)}', style: const TextStyle(fontSize: 12, color: cGr, fontWeight: FontWeight.w600)),
+                            Text(
+                              'فرق السوق ${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%',
+                              style: const TextStyle(fontSize: 12, color: cCy, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: 8),
-                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text('السعر الرسمي ${s.off.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11, color: cGr)),
-                        Text('فرق السوق ${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(2)}%', style: const TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
-                      ]),
+                      Text(
+                        s.online ? 'آخر تحديث: ${s.lastUpdateStr} · ${s.rateSource}' : 'وضع محلي · آخر سعر محفوظ',
+                        style: TextStyle(fontSize: 11, color: s.online ? cGe : cGo),
+                      ),
                     ]),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
                     _act(Icons.swap_horiz, 'تحويل', () => _goTab(context, 2)),
                     _act(Icons.notifications_none, 'تنبيه', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AlertsScreen()))),
@@ -1869,7 +2250,7 @@ jobs:
             @override
             Widget build(BuildContext context) {
               final s = st;
-              return ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 110), children: [
+              return ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 112), children: [
                 Row(children: [
                   const Text('الأسواق', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
                   const SizedBox(width: 10),
@@ -2059,6 +2440,20 @@ jobs:
             String from = 'USD';
             String to = 'SYP';
 
+            Widget _currItem(String code) {
+              if (code == 'SYP') {
+                return const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SyriaNewFlag(width: 20, height: 13),
+                    SizedBox(width: 6),
+                    Text('SYP', style: TextStyle(fontWeight: FontWeight.bold, color: cCy)),
+                  ],
+                );
+              }
+              return Text(code, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy));
+            }
+
             @override
             Widget build(BuildContext context) {
               final s = st;
@@ -2082,7 +2477,7 @@ jobs:
                 ));
               }
 
-              return ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 110), children: [
+              return ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 112), children: [
                 Row(children: [
                   const Text('المحوّل', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
                   const SizedBox(width: 10),
@@ -2106,7 +2501,7 @@ jobs:
                       DropdownButton<String>(
                         value: from,
                         dropdownColor: cdBg,
-                        items: codes.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)))).toList(),
+                        items: codes.map((e) => DropdownMenuItem(value: e, child: _currItem(e))).toList(),
                         onChanged: (v) => setState(() => from = v!),
                       ),
                     ]),
@@ -2121,7 +2516,7 @@ jobs:
                     if (from == 'SYP')
                       Align(
                         alignment: Alignment.centerRight,
-                        child: Text('= ${(amt * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
+                        child: Text('= ${fmtNum(amt * 100, dec: 0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
                       ),
                     const SizedBox(height: 8),
                     Row(mainAxisAlignment: MainAxisAlignment.center, children: [50, 100, 500, 1000].map((v) {
@@ -2165,7 +2560,7 @@ jobs:
                       DropdownButton<String>(
                         value: to,
                         dropdownColor: cdBg,
-                        items: codes.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontWeight: FontWeight.bold, color: cCy)))).toList(),
+                        items: codes.map((e) => DropdownMenuItem(value: e, child: _currItem(e))).toList(),
                         onChanged: (v) => setState(() => to = v!),
                       ),
                     ]),
@@ -2180,7 +2575,7 @@ jobs:
                     if (to == 'SYP')
                       Align(
                         alignment: Alignment.centerRight,
-                        child: Text('= ${(res * 100).toStringAsFixed(0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
+                        child: Text('= ${fmtNum(res * 100, dec: 0)} ل.س قديمة', style: const TextStyle(color: cGr, fontSize: 12)),
                       ),
                     Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                       OutlinedButton(
@@ -2209,7 +2604,7 @@ jobs:
                       textDirection: TextDirection.ltr,
                       child: Text('1 $to = ${(s.usdTo(from) / s.usdTo(to)).toStringAsFixed(4)} $from', style: const TextStyle(color: cGr, fontSize: 12)),
                     ),
-                    Text('السعر: ${s.mkt.toStringAsFixed(2)} · ${s.online ? "متصل 100% (${s.lastUpdateStr})" : "محلي"} · السوق', style: TextStyle(color: s.online ? cGe : cGo, fontSize: 11)),
+                    Text('السعر: ${s.mkt.toStringAsFixed(2)} · ${s.online ? "${s.rateSource} (${s.lastUpdateStr})" : "محلي"} · السوق', style: TextStyle(color: s.online ? cGe : cGo, fontSize: 11)),
                   ]),
                 ),
                 const SizedBox(height: 12),
@@ -2292,7 +2687,7 @@ jobs:
               final s = st;
               if (s.assets.isEmpty) {
                 return ListView(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 112),
                   children: [
                     const Align(alignment: Alignment.centerRight, child: Text('المحفظة', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold))),
                     const SizedBox(height: 20),
@@ -2362,7 +2757,7 @@ jobs:
                             Text('${(a['amount'] as num).toStringAsFixed(2)}', style: const TextStyle(color: cGr, fontSize: 12)),
                           ]),
                         ),
-                        Text('${val.toStringAsFixed(0)} ل.س', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold)),
+                        Text('${fmtNum(val, dec: 0)} ل.س', style: const TextStyle(color: cCy, fontWeight: FontWeight.bold)),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, color: cRe, size: 20),
                           onPressed: () {
@@ -2378,7 +2773,7 @@ jobs:
               }
 
               return ListView(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 112),
                 children: [
                   Row(children: [
                     const Text('المحفظة', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
@@ -2395,7 +2790,7 @@ jobs:
                     c: Column(children: [
                       const Text('إجمالي قيمة المدخرات', style: TextStyle(color: cGr, fontSize: 13)),
                       const SizedBox(height: 6),
-                      Text('${tot.toStringAsFixed(0)} ل.س', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: cCy)),
+                      Text('${fmtNum(tot, dec: 0)} ل.س', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: cCy)),
                       Text('ما يعادل \$${(tot / s.mkt).toStringAsFixed(1)}', style: const TextStyle(color: cGr, fontSize: 13)),
                     ]),
                   ),
@@ -2480,7 +2875,7 @@ jobs:
             Widget build(BuildContext context) {
               final s = st;
               return ListView(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 112),
                 children: [
                   const Align(alignment: Alignment.centerRight, child: Text('المزيد', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold))),
                   const SizedBox(height: 12),
@@ -2505,7 +2900,7 @@ jobs:
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(color: const Color(0xFF0A2E4A), borderRadius: BorderRadius.circular(10)),
-                        child: const Text('v3.3', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
+                        child: const Text('v3.4', style: TextStyle(fontSize: 11, color: cCy, fontWeight: FontWeight.bold)),
                       ),
                     ]),
                   ),
@@ -2535,14 +2930,14 @@ jobs:
                   ]),
                   _sec('عن التطبيق'),
                   _grp([
-                    _row(context, Icons.article_outlined, 'المنهجية', () => _msg(context, 'المنهجية والمصادر', 'يتم جلب أسعار العملات من open.er-api.com واحتياطياً من exchangerate-api.com و currency-api، والذهب والفضة من gold-api.com، والعملات الرقمية من coingecko.com، مع حساب مواقيت الصلاة فلكياً.')),
-                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.3\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
+                    _row(context, Icons.article_outlined, 'المنهجية', () => _msg(context, 'المنهجية والمصادر', 'يدعم التطبيق المزامنة المباشرة مع SYPNow API (sypnow.com/en/api)، واحتياطياً open.er-api.com و exchangerate-api.com و currency-api، والذهب والفضة من gold-api.com، والعملات الرقمية من coingecko.com، مع حساب مواقيت الصلاة فلكياً.')),
+                    _row(context, Icons.code, T('dev'), () => _msg(context, 'المطور', 'تطبيق ليرتي v3.4\nتصميم وتطوير: أسامة\nGitHub: wwwosamaal24-cell')),
                     _row(context, Icons.privacy_tip_outlined, 'الخصوصية', () => _msg(context, 'الخصوصية', 'جميع بياناتك محفوظة محلياً على هاتفك فقط ولا تُرسل لأي خادم.')),
                     _row(context, Icons.description_outlined, 'الشروط', () => _msg(context, 'الشروط', 'الأسعار المعروضة لأغراض المعلومات فقط ولا تُعد نصيحة استثمارية.')),
                     _row(context, Icons.info_outline, 'إخلاء المسؤولية', () => _msg(context, 'إخلاء المسؤولية', 'المستخدم مسؤول عن التحقق من الأسعار الرسمية قبل أي تعامل مالي.')),
                   ]),
                   const SizedBox(height: 12),
-                  const Center(child: Text('الإصدار 3.3.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
+                  const Center(child: Text('الإصدار 3.4.0 · تطوير أسامة (wwwosamaal24-cell)', style: TextStyle(fontSize: 11, color: cGr))),
                 ],
               );
             }
@@ -3024,6 +3419,58 @@ jobs:
                         Glass(
                           c: Column(children: [
                             ListTile(
+                              leading: const Icon(Icons.sync, color: cCy),
+                              title: const Text('مفتاح SYPNow API (المزامنة المباشرة)'),
+                              subtitle: Text(
+                                st.sypNowKey.trim().isEmpty
+                                    ? 'غير مُفعّل — أضف مفتاحاً مجانياً من sypnow.com/en/api'
+                                    : (st.sypNowSynced ? 'متصل ومُتزامن مباشرة مع SYPNow' : 'تم حفظ المفتاح — جارٍ التحقق'),
+                                style: TextStyle(fontSize: 12, color: st.sypNowSynced ? cGe : cGr),
+                              ),
+                              onTap: () {
+                                final ctrl = TextEditingController(text: st.sypNowKey);
+                                showDialog(
+                                  context: context,
+                                  builder: (ctx) {
+                                    return AlertDialog(
+                                      backgroundColor: cdBg,
+                                      title: const Text('مفتاح SYPNow API'),
+                                      content: TextField(
+                                        controller: ctrl,
+                                        textDirection: TextDirection.ltr,
+                                        decoration: const InputDecoration(
+                                          hintText: 'spn_...',
+                                          labelText: 'أدخل مفتاح API المجاني',
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () {
+                                            st.sypNowKey = '';
+                                            st.sypNowSynced = false;
+                                            st.save();
+                                            st.refresh();
+                                            Navigator.pop(ctx);
+                                          },
+                                          child: const Text('حذف'),
+                                        ),
+                                        ElevatedButton(
+                                          onPressed: () {
+                                            st.sypNowKey = ctrl.text.trim();
+                                            st.manual = false;
+                                            st.save();
+                                            st.refresh();
+                                            Navigator.pop(ctx);
+                                          },
+                                          child: const Text('حفظ ومزامنة'),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                            ListTile(
                               leading: const Icon(Icons.tune, color: cCy),
                               title: const Text('تعديل سعر السوق اليدوي'),
                               subtitle: Text('الحالي: ${st.base.toStringAsFixed(2)} ل.س', style: const TextStyle(fontSize: 12, color: cGr)),
@@ -3051,6 +3498,8 @@ jobs:
                                             if (v != null) {
                                               st.base = v;
                                               st.manual = true;
+                                              st.sypNowBuy = double.parse((v - 0.38).toStringAsFixed(2));
+                                              st.sypNowSell = double.parse((v + 0.37).toStringAsFixed(2));
                                               st.save();
                                               st.notifyListeners();
                                             }
@@ -3086,12 +3535,14 @@ jobs:
           EOF
 
       - name: Build APK
+        env:
+          SYPNOW_API_KEY: ${{ secrets.SYPNOW_API_KEY }}
         run: |
           cd lirati
           flutter pub get
           for i in 1 2 3; do
             echo "Build attempt $i..."
-            if flutter build apk --release; then
+            if flutter build apk --release --dart-define=SYPNOW_API_KEY="${SYPNOW_API_KEY:-}"; then
               exit 0
             fi
             if [ "$i" -lt 3 ]; then

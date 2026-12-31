@@ -24,6 +24,16 @@ jobs:
       - name: Create Flutter project
         run: flutter create --org com.osama.lirati --project-name lirati lirati
 
+      - name: Update Kotlin version in Gradle files
+        run: |
+          cd lirati/android
+          # تحديث إصدار Kotlin في settings.gradle
+          sed -i 's/id "org.jetbrains.kotlin.android" version ".*"/id "org.jetbrains.kotlin.android" version "2.0.0"/' settings.gradle
+          # تحديث إصدار Kotlin في build.gradle
+          sed -i 's/ext.kotlin_version = .*/ext.kotlin_version = "2.0.0"/' build.gradle
+          # التأكد من أن ملف app/build.gradle يستخدم إصدار Kotlin الصحيح
+          sed -i 's/kotlin_version = .*/kotlin_version = "2.0.0"/' app/build.gradle
+
       - name: Write pubspec.yaml
         run: |
           cat > lirati/pubspec.yaml << 'EOF'

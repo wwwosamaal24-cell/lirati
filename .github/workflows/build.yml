@@ -601,9 +601,9 @@ jobs:
 
           class Glass extends StatelessWidget {
             final Widget c; final EdgeInsets p; final double r; final Color? bc;
-            const Glass(this.c, {super.key, this.p = const EdgeInsets.all(14), this.r = 18, this.bc});
+            const Glass({super.key, required this.c, this.p = const EdgeInsets.all(14), this.r = 18, this.bc});
             @override
-            Widget build(BuildContext _) => ClipRRect(
+            Widget build(BuildContext context) => ClipRRect(
               borderRadius: BorderRadius.circular(r),
               child: BackdropFilter(
                 filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
@@ -624,7 +624,7 @@ jobs:
             final Widget child;
             const Bg(this.child, {super.key});
             @override
-            Widget build(BuildContext _) => Stack(children: [
+            Widget build(BuildContext context) => Stack(children: [
               Container(color: bgDark),
               Positioned(top: -90, right: -70, child: _o(const Color(0xFF00D4FF), 280)),
               Positioned(top: 260, left: -100, child: _o(const Color(0xFF6C5CE7), 260)),
@@ -638,7 +638,7 @@ jobs:
           class LiratiApp extends StatelessWidget {
             const LiratiApp({super.key});
             @override
-            Widget build(BuildContext _) => MaterialApp(
+            Widget build(BuildContext context) => MaterialApp(
               title: 'ليرتي',
               debugShowCheckedModeBanner: false,
               theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: bgDark, primaryColor: cCyan),
@@ -665,7 +665,7 @@ jobs:
             @override
             void dispose() { _tm?.cancel(); super.dispose(); }
             @override
-            Widget build(BuildContext _) => AnimatedBuilder(
+            Widget build(BuildContext context) => AnimatedBuilder(
               animation: st,
               builder: (_, __) {
                 final pages = [const Prices(), const Markets(), const Convert(), const Wallet(), const More()];
@@ -706,7 +706,7 @@ jobs:
           class Prices extends StatelessWidget {
             const Prices({super.key});
             @override
-            Widget build(BuildContext _) {
+            Widget build(BuildContext context) {
               final s = st;
               final diffPct = ((s.mkt - s.off) / s.off) * 100;
               final nextT = s.nextTime;
@@ -758,11 +758,11 @@ jobs:
                     }),
                     _btn(s.overlay ? Icons.picture_in_picture_alt : Icons.layers_outlined, 'فوق التطبيقات', () async {
                       final ok = await s.toggleOverlay(!s.overlay);
-                      if (!ok && _.mounted) ScaffoldMessenger.of(_).showSnackBar(const SnackBar(content: Text('يرجى السماح بالظهور فوق التطبيقات')));
+                      if (!ok && context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى السماح بالظهور فوق التطبيقات')));
                     }),
                     _btn(Icons.widgets_outlined, 'ودجت الهاتف', () {
                       s.pushWidget();
-                      ScaffoldMessenger.of(_).showSnackBar(const SnackBar(content: Text('تم تحديث الودجت، أضفها من الشاشة الرئيسية')));
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث الودجت، أضفها من الشاشة الرئيسية')));
                     }),
                   ]),
                   const SizedBox(height: 8),
@@ -798,7 +798,7 @@ jobs:
           class Markets extends StatelessWidget {
             const Markets({super.key});
             @override
-            Widget build(BuildContext _) {
+            Widget build(BuildContext context) {
               final s = st;
               return ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 110), children: [
                 const Align(alignment: Alignment.centerRight, child: Text('الأسواق الحقيقية', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
@@ -831,7 +831,7 @@ jobs:
             final c = TextEditingController(text: '100');
             String f = 'USD', t = 'SYP';
             @override
-            Widget build(BuildContext _) {
+            Widget build(BuildContext context) {
               final amt = double.tryParse(c.text) ?? 0;
               final res = amt * st.rateOf(f) / st.rateOf(t);
               const list = ['SYP', 'USD', 'EUR', 'TRY', 'SAR', 'AED', 'GBP'];
@@ -854,7 +854,7 @@ jobs:
           class Wallet extends StatelessWidget {
             const Wallet({super.key});
             @override
-            Widget build(BuildContext _) {
+            Widget build(BuildContext context) {
               final tot = st.walletTotal;
               return ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 110), children: [
                 const Text('المحفظة الحقيقية', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
@@ -871,7 +871,7 @@ jobs:
           class More extends StatelessWidget {
             const More({super.key});
             @override
-            Widget build(BuildContext _) {
+            Widget build(BuildContext context) {
               final s = st;
               return ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 110), children: [
                 const Text('الإعدادات والمزيد', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
@@ -893,16 +893,8 @@ jobs:
               ]);
             }
           }
-          EOF          
-          - name: Fix Glass constructor
-        run: |
-          sed -i 's/const Glass(this\.c, {super\.key,/const Glass({super.key, required this.c,/' lirati/lib/main.dart
+          EOF
 
-      - name: Build APK
-        run: |
-          cd lirati
-          flutter pub get
-          flutter build apk --release
       - name: Build APK
         run: |
           cd lirati

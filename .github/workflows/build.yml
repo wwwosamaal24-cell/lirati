@@ -67,7 +67,7 @@ jobs:
           name: lirati
           description: Lirati SYP Rates, Fuels & Prayer Times
           publish_to: 'none'
-          version: 3.8.2+15
+          version: 3.8.3+16
 
           environment:
             sdk: '>=3.4.0 <4.0.0'
@@ -1006,13 +1006,19 @@ jobs:
                   window?.decorView?.post { applyHz(0) }
               }
 
-              private fun getDisplaySafe(): android.view.Display? = try {
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) this.display else { @Suppress("DEPRECATION") windowManager?.defaultDisplay }
-              } catch (_: Throwable) { null }
+              private fun getDisplaySafe(): android.view.Display? {
+                  return try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) this.display
+                      else { @Suppress("DEPRECATION") windowManager?.defaultDisplay }
+                  } catch (_: Throwable) { null }
+              }
 
-              private fun hzList(): List<Int> = try {
-                  (getDisplaySafe()?.supportedModes ?: return listOf(60)).map { it.refreshRate.roundToInt() }.filter { it >= 50 }.distinct().sorted()
-              } catch (_: Throwable) { listOf(60) }
+              private fun hzList(): List<Int> {
+                  return try {
+                      val modes = getDisplaySafe()?.supportedModes ?: return listOf(60)
+                      modes.map { it.refreshRate.roundToInt() }.filter { it >= 50 }.distinct().sorted()
+                  } catch (_: Throwable) { listOf(60) }
+              }
 
               private fun applyHz(target: Int) {
                   try {
@@ -1994,7 +2000,7 @@ jobs:
                   }),
                 ])),
                 const SizedBox(height: 14),
-                const Center(child: Text('ليرتي v3.8.2 · متوافق مع Android 7 – 17\nتطوير: أسامة', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12))),
+                const Center(child: Text('ليرتي v3.8.3 · متوافق مع Android 7 – 17\nتطوير: أسامة', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12))),
               ]);
             }
           }

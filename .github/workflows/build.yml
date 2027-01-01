@@ -67,7 +67,7 @@ jobs:
           name: lirati
           description: Lirati SYP Rates, Fuels & Prayer Times
           publish_to: 'none'
-          version: 3.8.0+13
+          version: 3.8.1+14
 
           environment:
             sdk: '>=3.4.0 <4.0.0'
@@ -79,6 +79,9 @@ jobs:
             shared_preferences: 2.3.2
             geolocator: 12.0.0
             cupertino_icons: 1.0.8
+
+          dependency_overrides:
+            geolocator_android: 4.6.1
 
           flutter:
             uses-material-design: true
@@ -2606,7 +2609,7 @@ jobs:
                     ]),
                   ),
                   const SizedBox(height: 14),
-                  const Center(child: Text('ليرتي v3.8.0 · متوافق مع Android 7 – 17\nتطوير: أسامة', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12))),
+                  const Center(child: Text('ليرتي v3.8.1 · متوافق مع Android 7 – 17\nتطوير: أسامة', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12))),
                 ],
               );
             }
@@ -2617,6 +2620,15 @@ jobs:
         working-directory: lirati_app
         run: |
           flutter pub get
+          python3 - << 'PYEOF'
+          import glob, os
+          for p in glob.glob(os.path.expanduser("~/.pub-cache/hosted/pub.dev/geolocator_android-*/android/build.gradle")):
+              t = open(p).read()
+              nt = t.replace("flutter.compileSdkVersion", "34").replace("flutter.minSdkVersion", "24").replace("flutter.targetSdkVersion", "34")
+              if nt != t:
+                  open(p, "w").write(nt)
+                  print("Patched plugin:", p)
+          PYEOF
           for attempt in 1 2 3; do
             echo "Build attempt $attempt..."
             if flutter build apk --release --dart-define=SYPNOW_API_KEY="$SYPNOW_API_KEY"; then
